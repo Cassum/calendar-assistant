@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from aiogram import Bot, Dispatcher, F
+from aiogram import Dispatcher, F
 from aiogram.filters import CommandStart
 from aiogram.types import Message
 

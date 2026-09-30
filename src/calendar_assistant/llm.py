@@ -48,7 +48,6 @@ class LLMClient:
         self._extra_body = (
             {"reasoning_effort": "none"} if cfg.provider == "ollama" else None
         )
-        # часть провайдеров (старые версии Ollama) отвергает json_schema — деградируем до json_object
         self._schema_rejected = False
 
     async def _create(self, *, system: str, user: str, response_format: dict | None):

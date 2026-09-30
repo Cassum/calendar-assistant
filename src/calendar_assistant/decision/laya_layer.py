@@ -17,9 +17,12 @@ INSTRUCTIONS = (
     "и напоминаний?"
 )
 CRITERIA = {
-    "create_event": "Пользователь хочет создать событие, встречу или напоминание. "
-                    "Это поведение по-умолчанию, поэтому формулировки \"Покормить котов завтра\", "
-                    "\"Сделай курсовую через месяц\" и похожие подходят",
+    "create_event": (
+        "Пользователь хочет создать событие, встречу или напоминание. "
+        "Это поведение по-умолчанию, поэтому формулировки "
+        "\"Покормить котов завтра\", \"Сделай курсовую через месяц\", "
+        "\"колёса через 2 часа\" и похожие подходят в эту категорию"
+    ),
     "unrecognized": "всё остальное: вопрос, разговор, мусор, неопределённое намерение",
 }
 
@@ -46,7 +49,9 @@ class LayaDecisionLayer:
         try:
             result = self._agent.predict(
                 message,
-                {QUESTION_ID: {"type": "choice", "instructions": INSTRUCTIONS, "criteria": CRITERIA}},
+                {QUESTION_ID: {"type": "choice",
+                                "instructions": INSTRUCTIONS,
+                                "criteria": CRITERIA}},
             )
             answer = result["answers"][QUESTION_ID]
             node = answer["choice"]
