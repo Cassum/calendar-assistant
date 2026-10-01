@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
@@ -10,7 +10,7 @@ from calendar_assistant.db.models import Event
 from calendar_assistant.db.repo import SessionFactory
 from calendar_assistant.db.session import create_engine_and_sessions
 
-NOW = datetime(2026, 10, 1, 14, 45, tzinfo=timezone.utc)
+NOW = datetime(2026, 10, 1, 14, 45, tzinfo=UTC)
 STARTS_IN_2H = NOW + timedelta(hours=2)
 
 

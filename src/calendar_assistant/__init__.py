@@ -3,10 +3,10 @@ import sys
 from pathlib import Path
 
 from aiogram import Bot, Dispatcher
-from alembic import command
 from alembic.config import Config as AlembicConfig
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
+from alembic import command
 from calendar_assistant.bot import build_dispatcher
 from calendar_assistant.calendar_tools import SqliteCalendarTools
 from calendar_assistant.config import Config, ConfigError, load_config

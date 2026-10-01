@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from tzlocal import get_localzone
 
@@ -11,7 +11,7 @@ BASE = datetime(2026, 9, 30, 12, 0)  # среда
 
 
 def _expect(wall: datetime) -> datetime:
-    return wall.replace(tzinfo=LOCAL).astimezone(timezone.utc)
+    return wall.replace(tzinfo=LOCAL).astimezone(UTC)
 
 
 def test_tomorrow_time_ignores_offset_phrase():

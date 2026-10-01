@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from aiogram.exceptions import TelegramForbiddenError
 from aiogram.methods import SendMessage
@@ -13,7 +13,7 @@ from calendar_assistant.db.repo import SessionFactory
 from calendar_assistant.db.session import create_engine_and_sessions
 from calendar_assistant.reminders import send_due_reminders
 
-NOW = datetime(2026, 10, 1, 14, 45, tzinfo=timezone.utc)
+NOW = datetime(2026, 10, 1, 14, 45, tzinfo=UTC)
 
 
 class FakeBot:

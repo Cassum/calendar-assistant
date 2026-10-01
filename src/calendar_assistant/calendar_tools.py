@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from calendar_assistant.db import repo
@@ -18,8 +18,8 @@ def _clamp_offset(offset: int | None, starts_at: datetime, now: datetime) -> int
     """
     if offset is None or offset <= 0:
         return None
-    starts = starts_at if starts_at.tzinfo else starts_at.replace(tzinfo=timezone.utc)
-    current = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+    starts = starts_at if starts_at.tzinfo else starts_at.replace(tzinfo=UTC)
+    current = now if now.tzinfo else now.replace(tzinfo=UTC)
     if starts - timedelta(minutes=offset) <= current:
         return None
     return offset
@@ -65,7 +65,7 @@ class SqliteCalendarTools:
     ) -> CreatedEvent:
         await repo.upsert_user(self._factory, telegram_id)
         clamped = _clamp_offset(
-            reminder_offset_minutes, starts_at, now or datetime.now(timezone.utc)
+            reminder_offset_minutes, starts_at, now or datetime.now(UTC)
         )
         offset = self._default_offset_minutes if clamped is None else clamped
         stored_title = title.strip() or DEFAULT_TITLE_FALLBACK

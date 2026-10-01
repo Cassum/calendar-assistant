@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from aiogram.exceptions import TelegramForbiddenError
 from tzlocal import get_localzone
@@ -29,7 +29,7 @@ async def send_due_reminders(
     Сбой → pending и повтор на следующем тике; после max_attempts → failed;
     403 (бот заблокирован) → сразу failed.
     """
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     due = await repo.due_reminders(factory, now)
     for r in due:
         try:

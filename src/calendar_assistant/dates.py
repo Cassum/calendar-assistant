@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from dateparser.search import search_dates
 from tzlocal import get_localzone
@@ -77,4 +77,4 @@ def extract_event_datetime(text: str, now: datetime | None = None) -> datetime |
 
     if mdt.tzinfo is None:
         mdt = mdt.replace(tzinfo=get_localzone())
-    return mdt.astimezone(timezone.utc)
+    return mdt.astimezone(UTC)

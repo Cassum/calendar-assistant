@@ -28,7 +28,10 @@ class FakeLlm:
     """Только complete_json: если respond-нода зовёт текст — упадёт AttributeError."""
 
     def __init__(self, *, fields=None, json_error=False):
-        self._fields = fields if fields is not None else {"title": "Встреча с Иваном", "reminder_offset_minutes": 30}
+        self._fields = fields if fields is not None else {
+            "title": "Встреча с Иваном",
+            "reminder_offset_minutes": 30,
+        }
         self._json_error = json_error
 
     async def complete_json(self, *, system: str, user: str, schema: dict) -> dict:
@@ -110,7 +113,9 @@ async def test_missing_datetime_gets_template():
 
 async def test_unrecognized_gets_template():
     graph = _graph(_route(NODE_UNRECOGNIZED))
-    result = await graph.ainvoke({"message": "что такое второе начало термодинамики?", "chat_id": 1})
+    result = await graph.ainvoke(
+        {"message": "что такое второе начало термодинамики?", "chat_id": 1}
+    )
     assert result["reply"] == TEMPLATE_UNRECOGNIZED
 
 
@@ -133,10 +138,11 @@ async def test_respond_is_template_without_llm_call():
     """respond не зовёт LLM: у FakeLlm нет complete_text — вызов упал бы с AttributeError."""
     graph = _graph(_route(NODE_CREATE_EVENT))
     result = await graph.ainvoke({"message": EXAMPLE, "chat_id": 1})
+    starts_local = result["starts_at"].astimezone(get_localzone()).strftime("%d.%m.%Y %H:%M")
+    fire_local = result["fire_at"].astimezone(get_localzone()).strftime("%d.%m.%Y %H:%M")
     assert result["reply"] == (
-        f"Создал: «Встреча с Иваном» — "
-        f"{result['starts_at'].astimezone(get_localzone()).strftime('%d.%m.%Y %H:%M')}. "
-        f"Напомню за 30 минут ({result['fire_at'].astimezone(get_localzone()).strftime('%d.%m.%Y %H:%M')})."
+        f"Создал: «Встреча с Иваном» — {starts_local}. "
+        f"Напомню за 30 минут ({fire_local})."
     )
 
 
