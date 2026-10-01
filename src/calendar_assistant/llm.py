@@ -30,7 +30,7 @@ def _usage_details(resp) -> dict | None:
 class LLMClient:
     """JSON-ответы через OpenAI-совместимый API (облако или Ollama).
 
-    Реализует JsonCompleter (шов сменного слоя) и Llm графа (слоты события).
+    Реализует JsonCompleter (шов роутера) и Llm графа (поля события).
     Каждый вызов — отдельная generation в langfuse (когда трейсы включены).
     """
 

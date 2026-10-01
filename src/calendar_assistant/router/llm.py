@@ -1,17 +1,17 @@
 from __future__ import annotations
 
-from calendar_assistant.decision import (
+from calendar_assistant.logs import get_logger
+from calendar_assistant.router import (
     KNOWN_NODES,
     NODE_UNRECOGNIZED,
-    Decision,
     JsonCompleter,
+    Route,
 )
-from calendar_assistant.logs import get_logger
 
 log = get_logger(__name__)
 
 ROUTE_SCHEMA: dict = {
-    "name": "route_decision",
+    "name": "route",
     "strict": True,
     "schema": {
         "type": "object",
@@ -35,23 +35,23 @@ SYSTEM_PROMPT = (
 )
 
 
-class LLMDecisionLayer:
+class LLMRouter:
     """Роутер через облачную LLM: enum-метки json_schema, confidence — честное None."""
 
     def __init__(self, completer: JsonCompleter):
         self._completer = completer
 
-    async def route(self, message: str) -> Decision:
+    async def route(self, message: str) -> Route:
         try:
             data = await self._completer.complete_json(
                 system=SYSTEM_PROMPT, user=message, schema=ROUTE_SCHEMA
             )
         except Exception as e:
             log.warning("route.llm_error", error=str(e))
-            return Decision(NODE_UNRECOGNIZED, None, f"ошибка LLM-роутера: {e}", "llm")
+            return Route(NODE_UNRECOGNIZED, None, f"ошибка LLM-роутера: {e}", "llm")
         if not isinstance(data, dict):
-            return Decision(NODE_UNRECOGNIZED, None, f"не dict: {data!r}", "llm")
+            return Route(NODE_UNRECOGNIZED, None, f"не dict: {data!r}", "llm")
         node = data.get("node")
         if node not in KNOWN_NODES:
-            return Decision(NODE_UNRECOGNIZED, None, f"метка вне enum: {node!r}", "llm")
-        return Decision(str(node), None, str(data.get("reason", "")), "llm")
+            return Route(NODE_UNRECOGNIZED, None, f"метка вне enum: {node!r}", "llm")
+        return Route(str(node), None, str(data.get("reason", "")), "llm")

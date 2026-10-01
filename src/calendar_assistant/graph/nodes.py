@@ -7,26 +7,26 @@ from tzlocal import get_localzone
 
 from calendar_assistant.calendar_tools import CalendarTools
 from calendar_assistant.dates import extract_event_datetime
-from calendar_assistant.decision import (
+from calendar_assistant.graph.state import GraphState
+from calendar_assistant.logs import get_logger
+from calendar_assistant.router import (
     KNOWN_NODES,
     NODE_CREATE_EVENT,
     NODE_UNRECOGNIZED,
-    Decision,
-    DecisionLayer,
+    Route,
+    Router,
     apply_policy,
 )
-from calendar_assistant.graph.state import GraphState
-from calendar_assistant.logs import get_logger
 
 log = get_logger(__name__)
 
 EXAMPLE = "Встреча с Иваном завтра в 15:00, напомни за полчаса"
 TEMPLATE_UNRECOGNIZED = f'Не понял запрос. Например: «{EXAMPLE}»'
-TEMPLATE_MISSING_SLOTS = f'Не хватает даты/времени. Например: «{EXAMPLE}»'
+TEMPLATE_MISSING_DATETIME = f'Не хватает даты/времени. Например: «{EXAMPLE}»'
 TEMPLATE_SAVE_ERROR = "Не получилось сохранить событие. Попробуй ещё раз."
 
-SLOT_SCHEMA: dict = {
-    "name": "event_slots",
+EVENT_EXTRACT_SCHEMA: dict = {
+    "name": "event_extract",
     "strict": True,
     "schema": {
         "type": "object",
@@ -39,8 +39,8 @@ SLOT_SCHEMA: dict = {
     },
 }
 
-SLOTS_SYSTEM = (
-    "Ты извлекаешь слоты события календаря из сообщения пользователя.\n"
+EVENT_EXTRACT_SYSTEM = (
+    "Ты извлекаешь из сообщения пользователя данные события календаря.\n"
     "Верни JSON:\n"
     "- title: краткое название события (2-6 слов), null, если названия нет;\n"
     "- reminder_offset_minutes: смещение напоминания от начала события В МИНУТАХ, "
@@ -65,7 +65,7 @@ def _fmt_local(dt) -> str:
 
 def build_graph(
     *,
-    decision_layer: DecisionLayer,
+    router: Router,
     llm: Llm,
     tools: CalendarTools,
     threshold: float,
@@ -75,23 +75,23 @@ def build_graph(
 
     async def route_node(state: GraphState) -> GraphState:
         try:
-            decision = await decision_layer.route(state["message"])
+            route = await router.route(state["message"])
         except Exception as e:
-            log.warning("route.layer_error", error=str(e))
-            decision = Decision(NODE_UNRECOGNIZED, None, f"ошибка слоя: {e}", layer_name)  # type: ignore[arg-type]
-        decision = apply_policy(decision, threshold)
+            log.warning("route.router_error", error=str(e))
+            route = Route(NODE_UNRECOGNIZED, None, f"ошибка роутера: {e}", layer_name)  # type: ignore[arg-type]
+        route = apply_policy(route, threshold)
         log.info(
             "route.decided",
-            node=decision.node,
-            layer=decision.layer,
-            confidence=decision.confidence,
-            reason=decision.reason,
+            node=route.node,
+            layer=route.layer,
+            confidence=route.confidence,
+            reason=route.reason,
         )
         return {
-            "node": decision.node,
-            "reason": decision.reason,
-            "layer": decision.layer,
-            "confidence": decision.confidence,
+            "node": route.node,
+            "reason": route.reason,
+            "layer": route.layer,
+            "confidence": route.confidence,
         }
 
     async def create_event_node(state: GraphState) -> GraphState:
@@ -99,15 +99,17 @@ def build_graph(
         starts_at = extract_event_datetime(message)
         if starts_at is None:
             log.info("create_event.missing_datetime", message=message)
-            return {"reply": TEMPLATE_MISSING_SLOTS}
+            return {"reply": TEMPLATE_MISSING_DATETIME}
         title: str | None = None
         offset: int | None = None
         try:
-            slots = await llm.complete_json(system=SLOTS_SYSTEM, user=message, schema=SLOT_SCHEMA)
-            title = slots.get("title") or None
-            offset = slots.get("reminder_offset_minutes")
+            fields = await llm.complete_json(
+                system=EVENT_EXTRACT_SYSTEM, user=message, schema=EVENT_EXTRACT_SCHEMA
+            )
+            title = fields.get("title") or None
+            offset = fields.get("reminder_offset_minutes")
         except Exception as e:
-            log.warning("create_event.slots_llm_error", error=str(e))
+            log.warning("create_event.extract_llm_error", error=str(e))
         try:
             created = await tools.create_event_with_reminder(
                 telegram_id=state["chat_id"],

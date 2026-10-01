@@ -11,12 +11,12 @@ from calendar_assistant.bot import build_dispatcher
 from calendar_assistant.calendar_tools import SqliteCalendarTools
 from calendar_assistant.config import Config, ConfigError, load_config
 from calendar_assistant.db.session import create_engine_and_sessions
-from calendar_assistant.decision import make_decision_layer
 from calendar_assistant.graph import build_graph
 from calendar_assistant.llm import LLMClient
 from calendar_assistant.logs import get_logger, setup_logging
 from calendar_assistant.monitoring import flush_langfuse, setup_langfuse
 from calendar_assistant.reminders import send_due_reminders
+from calendar_assistant.router import make_router
 
 
 def _find_alembic_ini() -> Path:
@@ -41,14 +41,14 @@ async def _run(cfg: Config) -> None:
     engine, factory = create_engine_and_sessions(cfg.database_url)
 
     llm = LLMClient(cfg.llm)
-    decision_layer = make_decision_layer(cfg, llm)
+    router = make_router(cfg, llm)
     tools = SqliteCalendarTools(factory, cfg.reminders.default_offset_minutes)
     graph = build_graph(
-        decision_layer=decision_layer,
+        router=router,
         llm=llm,
         tools=tools,
-        threshold=cfg.decision.threshold,
-        layer_name=cfg.decision.layer,
+        threshold=cfg.router.threshold,
+        layer_name=cfg.router.layer,
     )
 
     bot = Bot(token=cfg.bot.token.get_secret_value())
@@ -71,7 +71,7 @@ async def _run(cfg: Config) -> None:
     scheduler.start()
     log.info(
         "bot.starting",
-        decision_layer=cfg.decision.layer,
+        router=cfg.router.layer,
         tick_seconds=cfg.reminders.tick_seconds,
     )
     try:
@@ -95,7 +95,7 @@ def main() -> None:
     langfuse_on = setup_langfuse(cfg.langfuse)
     log.info(
         "config.loaded",
-        decision_layer=cfg.decision.layer,
+        router=cfg.router.layer,
         llm_provider=cfg.llm.provider,
         llm_base_url=cfg.llm.base_url,
         llm_model=cfg.llm.model,

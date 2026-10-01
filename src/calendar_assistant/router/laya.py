@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import asyncio
 
-from calendar_assistant.decision import (
+from calendar_assistant.logs import get_logger
+from calendar_assistant.router import (
     KNOWN_NODES,
     NODE_UNRECOGNIZED,
-    Decision,
+    Route,
 )
-from calendar_assistant.logs import get_logger
 
 log = get_logger(__name__)
 
@@ -27,7 +27,7 @@ CRITERIA = {
 }
 
 
-class LayaDecisionLayer:
+class LayaRouter:
     """Роутер на laya (System 1, CPU, вне VRAM).
 
     Грузится только multilingual-чекпоинт (~0.6 ГБ, качается при первом запуске).
@@ -42,10 +42,10 @@ class LayaDecisionLayer:
             agent = laya.load(model_id, subfolder="multilingual")
         self._agent = agent
 
-    async def route(self, message: str) -> Decision:
+    async def route(self, message: str) -> Route:
         return await asyncio.to_thread(self._route_sync, message)
 
-    def _route_sync(self, message: str) -> Decision:
+    def _route_sync(self, message: str) -> Route:
         try:
             result = self._agent.predict(
                 message,
@@ -58,7 +58,7 @@ class LayaDecisionLayer:
             confidence = answer.get("answer_confidence")
         except Exception as e:
             log.warning("route.laya_error", error=str(e))
-            return Decision(NODE_UNRECOGNIZED, None, f"ошибка laya-роутера: {e}", "laya")
+            return Route(NODE_UNRECOGNIZED, None, f"ошибка laya-роутера: {e}", "laya")
         if node not in KNOWN_NODES:
-            return Decision(NODE_UNRECOGNIZED, confidence, f"метка вне enum: {node!r}", "laya")
-        return Decision(str(node), confidence, f"laya choice={node}", "laya")
+            return Route(NODE_UNRECOGNIZED, confidence, f"метка вне enum: {node!r}", "laya")
+        return Route(str(node), confidence, f"laya choice={node}", "laya")

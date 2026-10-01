@@ -18,8 +18,8 @@ llm:
   # base_url: "http://localhost:11434/v1"   # необязателен, это дефолт
   # model: "qwen3:8b"                      # модель должна быть уже: ollama pull qwen3:8b
 
-decision:
-  # слой принятия решений: "llm" | "laya" (сменный слой, подмена без правок графа)
+router:
+  # роутер: "llm" | "laya" (подмена без правок графа)
   layer: "llm"
   # порог confidence: ниже → unrecognized; у облачной LLM confidence = None и порог не применяется
   threshold: 0.5

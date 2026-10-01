@@ -47,7 +47,7 @@ class LLMConfig(BaseModel):
         return self
 
 
-class DecisionConfig(BaseModel):
+class RouterConfig(BaseModel):
     layer: Literal["llm", "laya"] = "llm"
     threshold: float = Field(default=0.5, ge=0.0, le=1.0)
 
@@ -67,7 +67,7 @@ class LangfuseConfig(BaseModel):
 class Config(BaseModel):
     llm: LLMConfig
     bot: BotConfig
-    decision: DecisionConfig = DecisionConfig()
+    router: RouterConfig = RouterConfig()
     reminders: RemindersConfig = RemindersConfig()
     langfuse: LangfuseConfig = LangfuseConfig()
     database_url: str = "sqlite+aiosqlite:///./calendar.db"

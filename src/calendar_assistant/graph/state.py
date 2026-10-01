@@ -5,7 +5,7 @@ from typing import TypedDict
 
 
 class GraphState(TypedDict, total=False):
-    """Состояние графа MVP: вход → решение → слоты → событие → ответ."""
+    """Состояние графа MVP: вход → роутинг → поля события → ответ."""
 
     message: str
     chat_id: int
@@ -14,7 +14,7 @@ class GraphState(TypedDict, total=False):
     reason: str
     layer: str
     confidence: float | None
-    # слоты
+    # поля события
     title: str | None
     starts_at: datetime | None  # aware UTC, детерминированный слой (dates.py)
     reminder_offset_minutes: int | None
