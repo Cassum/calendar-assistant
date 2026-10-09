@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
-from typing import Protocol
+from typing import Literal, Protocol
 
 from langgraph.graph import END, START, StateGraph
 from tzlocal import get_localzone
@@ -41,6 +41,15 @@ TEMPLATE_DELETE_ERROR = "Не получилось отменить событи
 TEMPLATE_NOT_FOUND = "Не нашёл такого события."
 TEMPLATE_UPDATE_UNCLEAR = f"Не понял, что изменить. Например: «{EXAMPLE_UPDATE}»"
 TEMPLATE_AMBIGUOUS = "Нашёл несколько событий — какое имелось в виду?"
+TEMPLATE_DELETE_CANDIDATES = "Нашёл несколько событий:"
+TEMPLATE_DELETE_CONFIRM = "Удалить их все? Ответь «да» или «нет»."
+TEMPLATE_DELETE_DECLINED = "Хорошо, ничего не отменял."
+
+# ответ на Подтверждение: ровно одно слово, иначе реплика — обычный запрос
+_YES_WORDS = frozenset(
+    {"да", "ага", "угу", "ок", "окей", "давай", "точно", "конечно", "подтверждаю", "yes", "y"}
+)
+_NO_WORDS = frozenset({"нет", "не надо", "не нужно", "не хочу", "отбой", "отмена", "no", "n"})
 
 # «в 15:00» / «в 15 часов» / «в 9 утра» — явное время в реплике
 _EXPLICIT_TIME_RE = re.compile(
@@ -179,6 +188,42 @@ def _deleted_reply(d: DeletedEvent) -> str:
     return f"Отменил: «{d.title}» — {_fmt_local(d.starts_at)}."
 
 
+def _confirm_verdict(message: str) -> Literal["yes", "no"] | None:
+    """«да»/«нет» на Подтверждение; иная реплика — не ответ, обрабатывается как обычно."""
+    text = message.strip().lower().strip(" .!?")
+    if text in _YES_WORDS:
+        return "yes"
+    if text in _NO_WORDS:
+        return "no"
+    return None
+
+
+def _events_plural(n: int) -> str:
+    if n % 10 == 1 and n % 100 != 11:
+        return "событие"
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return "события"
+    return "событий"
+
+
+def _confirm_reply(found: list[FoundEvent]) -> str:
+    rows = "\n".join(
+        f"{i}) «{e.title}» — {_fmt_local(e.starts_at)}"
+        for i, e in enumerate(found, start=1)
+    )
+    return f"{TEMPLATE_DELETE_CANDIDATES}\n{rows}\n{TEMPLATE_DELETE_CONFIRM}"
+
+
+def _deleted_many_reply(deleted: list[DeletedEvent]) -> str:
+    if len(deleted) == 1:
+        return _deleted_reply(deleted[0])
+    rows = "\n".join(
+        f"{i}) «{d.title}» — {_fmt_local(d.starts_at)}"
+        for i, d in enumerate(deleted, start=1)
+    )
+    return f"Отменил {len(deleted)} {_events_plural(len(deleted))}:\n{rows}"
+
+
 def _has_explicit_time(message: str) -> bool:
     return bool(_EXPLICIT_TIME_RE.search(message))
 
@@ -200,7 +245,26 @@ def build_graph(
 ):
     """Собрать граф: route → create/read/update/delete + unrecognized (Шаблонные реплики)."""
 
+    # chat_id → Кандидаты, ждущие Подтверждения («да»/«нет») на массовую Отмену
+    pending_deletes: dict[int, list[int]] = {}
+
     async def route_node(state: GraphState) -> GraphState:
+        chat_id = state.get("chat_id")
+        if chat_id in pending_deletes:
+            verdict = _confirm_verdict(state["message"])
+            if verdict is None:
+                # реплика — не ответ на Подтверждение: выборка отменяется, ждём заново
+                pending_deletes.pop(chat_id, None)
+                log.info("delete_confirm.stale", chat_id=chat_id)
+            else:
+                log.info("delete_confirm.answered", chat_id=chat_id, verdict=verdict)
+                return {
+                    "node": NODE_DELETE_EVENT,
+                    "reason": "подтверждение выборки",
+                    "layer": layer_name,
+                    "confidence": None,
+                    "confirm": verdict,
+                }
         try:
             route = await router.route(state["message"])
         except Exception as e:
@@ -318,24 +382,34 @@ def build_graph(
 
     async def delete_event_node(state: GraphState) -> GraphState:
         message = state["message"]
+        chat_id = state["chat_id"]
+        verdict = state.get("confirm")
+        if verdict == "no":
+            pending_deletes.pop(chat_id, None)
+            log.info("delete_event.declined", chat_id=chat_id)
+            return {"reply": TEMPLATE_DELETE_DECLINED}
+        if verdict == "yes":
+            return await _delete_pending(chat_id)
         day = extract_event_datetime(message)
         fields = await _extract_fields(
             llm, message, system=REFERENCE_SYSTEM, schema=REFERENCE_SCHEMA,
             node="delete_event",
         )
         found = await tools.find_events(
-            telegram_id=state["chat_id"], day=day, reference=_reference(fields)
+            telegram_id=chat_id, day=day, reference=_reference(fields)
         )
         if not found:
             log.info("delete_event.not_found", message=message)
             return {"reply": TEMPLATE_NOT_FOUND}
         if len(found) > 1:
-            log.info("delete_event.ambiguous", count=len(found))
-            return {"reply": _candidates_reply(found)}
+            # выборка: показываем Кандидатов и ждём Подтверждения, не угадываем
+            pending_deletes[chat_id] = [e.event_id for e in found]
+            log.info("delete_event.confirm_requested", chat_id=chat_id, count=len(found))
+            return {"reply": _confirm_reply(found)}
         event = found[0]
         try:
             deleted = await tools.delete_event(
-                telegram_id=state["chat_id"], event_id=event.event_id
+                telegram_id=chat_id, event_id=event.event_id
             )
         except Exception as e:
             log.error("delete_event.save_error", error=str(e))
@@ -345,6 +419,27 @@ def build_graph(
             return {"reply": TEMPLATE_NOT_FOUND}
         log.info("delete_event.deleted", event_id=deleted.event_id)
         return {"reply": _deleted_reply(deleted)}
+
+    async def _delete_pending(chat_id: int) -> GraphState:
+        """Подтверждение получено — Отмена всех Кандидатов выборки каскадом."""
+        event_ids = pending_deletes.pop(chat_id, [])
+        if not event_ids:
+            log.info("delete_event.confirm_empty", chat_id=chat_id)
+            return {"reply": TEMPLATE_NOT_FOUND}
+        deleted: list[DeletedEvent] = []
+        try:
+            for event_id in event_ids:
+                d = await tools.delete_event(telegram_id=chat_id, event_id=event_id)
+                if d is not None:
+                    deleted.append(d)
+        except Exception as e:
+            log.error("delete_event.save_error", error=str(e), deleted=len(deleted))
+            return {"reply": TEMPLATE_DELETE_ERROR}
+        if not deleted:
+            log.info("delete_event.not_found", chat_id=chat_id, count=len(event_ids))
+            return {"reply": TEMPLATE_NOT_FOUND}
+        log.info("delete_event.deleted_many", chat_id=chat_id, count=len(deleted))
+        return {"reply": _deleted_many_reply(deleted)}
 
     def respond_node(state: GraphState) -> GraphState:
         offset = state["reminder_offset_minutes"]

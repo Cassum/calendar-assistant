@@ -8,6 +8,9 @@ from calendar_assistant.calendar_tools import CreatedEvent, DeletedEvent, FoundE
 from calendar_assistant.dates import extract_event_datetime
 from calendar_assistant.graph import (
     TEMPLATE_AMBIGUOUS,
+    TEMPLATE_DELETE_CANDIDATES,
+    TEMPLATE_DELETE_CONFIRM,
+    TEMPLATE_DELETE_DECLINED,
     TEMPLATE_DELETE_ERROR,
     TEMPLATE_MISSING_DATETIME,
     TEMPLATE_NOT_FOUND,
@@ -50,8 +53,10 @@ UPDATE_FIELDS = {
 class FakeRouter:
     def __init__(self, route: Route):
         self._route = route
+        self.messages: list[str] = []
 
     async def route(self, message: str) -> Route:
+        self.messages.append(message)
         return self._route
 
 
@@ -149,9 +154,9 @@ def _route(node: str, confidence: float | None = None) -> Route:
     return Route(node, confidence, "fake", "llm")
 
 
-def _graph(route, llm=None, tools=None, threshold=0.5):
+def _graph(route, llm=None, tools=None, threshold=0.5, router=None):
     return build_graph(
-        router=FakeRouter(route),
+        router=router or FakeRouter(route),
         llm=llm or FakeLlm(),
         tools=tools or FakeTools(),
         threshold=threshold,
@@ -351,11 +356,57 @@ async def test_delete_passes_day_filter():
     assert tools.find_calls[0]["day"] is not None
 
 
-async def test_delete_ambiguous_lists_candidates():
+async def test_delete_asks_confirmation_for_selection():
     tools = FakeTools(found=[FOUND_ONE, FOUND_TWO])
     graph = _graph(_route(NODE_DELETE_EVENT), tools=tools)
-    result = await graph.ainvoke({"message": "отмени встречу", "chat_id": 42})
-    assert result["reply"].startswith(TEMPLATE_AMBIGUOUS)
+    result = await graph.ainvoke({"message": "удали все события", "chat_id": 42})
+    assert result["reply"].startswith(TEMPLATE_DELETE_CANDIDATES)
+    assert "1) «Встреча с Иваном»" in result["reply"]
+    assert "2) «Встреча с Петей»" in result["reply"]
+    assert result["reply"].endswith(TEMPLATE_DELETE_CONFIRM)
+    assert tools.delete_calls == []
+
+
+async def test_delete_confirmed_deletes_whole_selection():
+    tools = FakeTools(found=[FOUND_ONE, FOUND_TWO])
+    router = FakeRouter(_route(NODE_DELETE_EVENT))
+    graph = _graph(_route(NODE_DELETE_EVENT), tools=tools, router=router)
+    await graph.ainvoke({"message": "удали все события", "chat_id": 42})
+    result = await graph.ainvoke({"message": "Да!", "chat_id": 42})
+    assert router.messages == ["удали все события"]  # ответ на Подтверждение — не роутинг
+    assert tools.delete_calls == [
+        {"telegram_id": 42, "event_id": FOUND_ONE.event_id},
+        {"telegram_id": 42, "event_id": FOUND_TWO.event_id},
+    ]
+    assert result["reply"].startswith("Отменил 2 события:")
+
+
+async def test_delete_declined_keeps_selection():
+    tools = FakeTools(found=[FOUND_ONE, FOUND_TWO])
+    graph = _graph(_route(NODE_DELETE_EVENT), tools=tools)
+    await graph.ainvoke({"message": "удали все события", "chat_id": 42})
+    result = await graph.ainvoke({"message": "Нет!", "chat_id": 42})
+    assert result["reply"] == TEMPLATE_DELETE_DECLINED
+    assert tools.delete_calls == []
+
+
+async def test_delete_pending_dropped_on_unrelated_message():
+    tools = FakeTools(found=[FOUND_ONE, FOUND_TWO])
+    router = FakeRouter(_route(NODE_DELETE_EVENT))
+    graph = _graph(_route(NODE_DELETE_EVENT), tools=tools, router=router)
+    await graph.ainvoke({"message": "удали все события", "chat_id": 42})
+    await graph.ainvoke({"message": "да и вообще-то привет", "chat_id": 42})
+    assert router.messages == ["удали все события", "да и вообще-то привет"]
+    assert tools.delete_calls == []
+
+
+async def test_delete_confirmation_is_per_chat():
+    tools = FakeTools(found=[FOUND_ONE, FOUND_TWO])
+    router = FakeRouter(_route(NODE_DELETE_EVENT))
+    graph = _graph(_route(NODE_DELETE_EVENT), tools=tools, router=router)
+    await graph.ainvoke({"message": "удали все события", "chat_id": 42})
+    await graph.ainvoke({"message": "да", "chat_id": 7})
+    assert router.messages == ["удали все события", "да"]
     assert tools.delete_calls == []
 
 

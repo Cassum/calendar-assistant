@@ -14,6 +14,8 @@ class GraphState(TypedDict, total=False):
     reason: str
     layer: str
     confidence: float | None
+    # ответ пользователя на Подтверждение массовой Отмены (иначе нода не зовётся)
+    confirm: str | None
     # поля события
     title: str | None
     starts_at: datetime | None  # aware UTC, детерминированный слой (dates.py)
