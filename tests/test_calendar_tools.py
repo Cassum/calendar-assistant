@@ -154,7 +154,9 @@ class TestFindEvents:
         engine, factory = await _db(tmp_path)
         await _seed_event(factory, title="Встреча с Иваном", starts_at=DAY1)
         tools = SqliteCalendarTools(factory, default_offset_minutes=0)
-        found = await tools.find_events(telegram_id=777, reference="встречу с Иваном")
+        found = await tools.find_events(
+            telegram_id=777, reference="встречу с Иваном", now=NOW
+        )
         assert [f.title for f in found] == ["Встреча с Иваном"]
         await engine.dispose()
 
@@ -162,7 +164,9 @@ class TestFindEvents:
         engine, factory = await _db(tmp_path)
         await _seed_event(factory, title="Встреча с Иваном", starts_at=DAY1)
         tools = SqliteCalendarTools(factory, default_offset_minutes=0)
-        found = await tools.find_events(telegram_id=777, reference="стоматолог")
+        found = await tools.find_events(
+            telegram_id=777, reference="стоматолог", now=NOW
+        )
         assert found == []
         await engine.dispose()
 
@@ -171,15 +175,36 @@ class TestFindEvents:
         await _seed_event(factory, title="Вторая", starts_at=DAY2)
         await _seed_event(factory, title="Первая", starts_at=DAY1)
         tools = SqliteCalendarTools(factory, default_offset_minutes=0)
-        found = await tools.find_events(telegram_id=777)
+        found = await tools.find_events(telegram_id=777, now=NOW)
         assert [f.title for f in found] == ["Первая", "Вторая"]
+        await engine.dispose()
+
+    async def test_past_events_excluded_without_day(self, tmp_path):
+        """Без дня — только предстоящие: прошлое не показывается."""
+        engine, factory = await _db(tmp_path)
+        await _seed_event(factory, title="Прошлая", starts_at=NOW - timedelta(days=2))
+        await _seed_event(factory, title="Предстоящая", starts_at=DAY1)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        found = await tools.find_events(telegram_id=777, now=NOW)
+        assert [f.title for f in found] == ["Предстоящая"]
+        await engine.dispose()
+
+    async def test_past_day_still_matched_when_day_given(self, tmp_path):
+        """Явный день в прошлом берётся как есть — фильтр «только предстоящие» не мешает."""
+        engine, factory = await _db(tmp_path)
+        past_day = NOW - timedelta(days=2)
+        await _seed_event(factory, title="Вчерашняя", starts_at=past_day)
+        await _seed_event(factory, title="Предстоящая", starts_at=DAY1)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        found = await tools.find_events(telegram_id=777, day=past_day, now=NOW)
+        assert [f.title for f in found] == ["Вчерашняя"]
         await engine.dispose()
 
     async def test_foreign_owner_ignored(self, tmp_path):
         engine, factory = await _db(tmp_path)
         await _seed_event(factory, title="Чужая", starts_at=DAY1, owner=888)
         tools = SqliteCalendarTools(factory, default_offset_minutes=0)
-        found = await tools.find_events(telegram_id=777)
+        found = await tools.find_events(telegram_id=777, now=NOW)
         assert found == []
         await engine.dispose()
 
@@ -187,7 +212,7 @@ class TestFindEvents:
         engine, factory = await _db(tmp_path)
         await _seed_event(factory, title="Встреча", starts_at=DAY1, offset=None)
         tools = SqliteCalendarTools(factory, default_offset_minutes=45)
-        found = await tools.find_events(telegram_id=777)
+        found = await tools.find_events(telegram_id=777, now=NOW)
         assert found[0].reminder_offset_minutes == 45
         await engine.dispose()
 

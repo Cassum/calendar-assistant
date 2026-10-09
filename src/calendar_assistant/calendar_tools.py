@@ -105,6 +105,7 @@ class CalendarTools(Protocol):
         telegram_id: int,
         day: datetime | None = None,
         reference: str | None = None,
+        now: datetime | None = None,
     ) -> list[FoundEvent]: ...
 
     async def update_event(
@@ -171,10 +172,13 @@ class SqliteCalendarTools:
         telegram_id: int,
         day: datetime | None = None,
         reference: str | None = None,
+        now: datetime | None = None,
     ) -> list[FoundEvent]:
         """Кандидаты пользователя: сначала окно дня (Выборка), затем упоминание.
 
-        Без обоих условий — все события в порядке начала (Чтение без фильтра).
+        Без дня — только предстоящие события (Чтение без фильтра и неявное
+        Чтение Правки/Отмены): прошлое не показываем. Явный день берётся
+        как есть, даже если он в прошлом.
         """
         since = until = None
         if day is not None:
@@ -182,6 +186,8 @@ class SqliteCalendarTools:
             start = local_day.astimezone(get_localzone())
             since = start.replace(hour=0, minute=0, second=0, microsecond=0)
             until = since + timedelta(days=1)
+        else:
+            since = now or datetime.now(UTC)
         events = await repo.find_events(
             self._factory, owner_telegram_id=telegram_id, since=since, until=until
         )
