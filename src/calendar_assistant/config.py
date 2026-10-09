@@ -49,7 +49,7 @@ class LLMConfig(BaseModel):
 
 class RouterConfig(BaseModel):
     layer: Literal["llm", "laya"] = "llm"
-    threshold: float = Field(default=0.5, ge=0.0, le=1.0)
+    threshold: float = Field(default=0.25, ge=0.0, le=1.0)
 
 
 class RemindersConfig(BaseModel):
