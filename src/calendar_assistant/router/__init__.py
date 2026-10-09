@@ -4,8 +4,19 @@ from dataclasses import dataclass
 from typing import Literal, Protocol
 
 NODE_CREATE_EVENT = "create_event"
+NODE_READ_EVENTS = "read_events"
+NODE_UPDATE_EVENT = "update_event"
+NODE_DELETE_EVENT = "delete_event"
 NODE_UNRECOGNIZED = "unrecognized"
-KNOWN_NODES = frozenset({NODE_CREATE_EVENT, NODE_UNRECOGNIZED})
+KNOWN_NODES = frozenset(
+    {
+        NODE_CREATE_EVENT,
+        NODE_READ_EVENTS,
+        NODE_UPDATE_EVENT,
+        NODE_DELETE_EVENT,
+        NODE_UNRECOGNIZED,
+    }
+)
 
 
 @dataclass(frozen=True)

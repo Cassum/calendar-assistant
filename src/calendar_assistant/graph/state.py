@@ -9,7 +9,7 @@ class GraphState(TypedDict, total=False):
 
     message: str
     chat_id: int
-    # решение Сменного слоя (после политики)
+    # решение Роутера (после политики)
     node: str
     reason: str
     layer: str

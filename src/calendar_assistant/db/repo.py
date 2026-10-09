@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import selectinload
 
 from calendar_assistant.db.models import (
     STATUS_FAILED,
@@ -16,6 +17,16 @@ from calendar_assistant.db.models import (
 )
 
 SessionFactory = async_sessionmaker[AsyncSession]
+
+
+class _Unset:
+    """Отличает «поле не трогаем» от явного None (снять override сдвига)."""
+
+    def __repr__(self) -> str:
+        return "UNSET"
+
+
+UNSET = _Unset()
 
 
 def to_utc(dt: datetime) -> datetime:
@@ -152,3 +163,122 @@ async def bump_attempt(factory: SessionFactory, reminder_id: int) -> int:
         )
         await session.commit()
         return int(result.scalar_one())
+
+
+async def find_events(
+    factory: SessionFactory,
+    *,
+    owner_telegram_id: int,
+    since: datetime | None = None,
+    until: datetime | None = None,
+) -> list[Event]:
+    """События владельца в порядке начала; окно — для Выборки по дню/периоду."""
+    stmt = select(Event).where(Event.owner_telegram_id == owner_telegram_id)
+    if since is not None:
+        stmt = stmt.where(Event.starts_at >= to_utc(since))
+    if until is not None:
+        stmt = stmt.where(Event.starts_at < to_utc(until))
+    stmt = stmt.order_by(Event.starts_at, Event.id)
+    async with factory() as session:
+        return list((await session.execute(stmt)).scalars())
+
+
+async def get_event(
+    factory: SessionFactory,
+    *,
+    owner_telegram_id: int,
+    event_id: int,
+) -> Event | None:
+    """Одно событие владельца вместе с Напоминаниями; чужое не отдаётся."""
+    stmt = (
+        select(Event)
+        .options(selectinload(Event.reminders))
+        .where(Event.id == event_id, Event.owner_telegram_id == owner_telegram_id)
+    )
+    async with factory() as session:
+        return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def update_event(
+    factory: SessionFactory,
+    *,
+    owner_telegram_id: int,
+    event_id: int,
+    title: str | None = None,
+    starts_at: datetime | None = None,
+    reminder_offset_minutes: int | None | _Unset = UNSET,
+) -> bool:
+    """Правка полей События; владельцу не принадлежащее → False (ничего не тронуто).
+
+    reminder_offset_minutes=None снимает override (уходит дефолт конфига),
+    UNSET — поле не трогаем.
+    """
+    values: dict = {}
+    if title is not None:
+        values["title"] = title
+    if starts_at is not None:
+        values["starts_at"] = to_utc(starts_at)
+    if reminder_offset_minutes is not UNSET:
+        values["reminder_offset_minutes"] = reminder_offset_minutes
+    if not values:
+        return True
+    async with factory() as session:
+        result = await session.execute(
+            update(Event)
+            .where(Event.id == event_id, Event.owner_telegram_id == owner_telegram_id)
+            .values(**values)
+        )
+        await session.commit()
+        return result.rowcount > 0
+
+
+async def resync_reminders(
+    factory: SessionFactory,
+    *,
+    event_id: int,
+    starts_at: datetime,
+    offset_minutes: int,
+) -> list[int]:
+    """Напоминание пересчитывается вслед: pending-строки получают новый fire_at.
+
+    Если pending не осталось (уже отослалось) — заводим новую строку.
+    Возвращает id всех pending-Напоминаний события.
+    """
+    fire_at = to_utc(starts_at - timedelta(minutes=offset_minutes))
+    async with factory() as session:
+        result = await session.execute(
+            update(Reminder)
+            .where(Reminder.event_id == event_id, Reminder.status == STATUS_PENDING)
+            .values(fire_at=fire_at)
+        )
+        ids: list[int] = []
+        if result.rowcount == 0:
+            reminder = Reminder(event_id=event_id, fire_at=fire_at)
+            session.add(reminder)
+            await session.flush()
+            ids.append(reminder.id)
+        else:
+            rows = await session.execute(
+                select(Reminder.id).where(
+                    Reminder.event_id == event_id, Reminder.status == STATUS_PENDING
+                )
+            )
+            ids.extend(int(i) for (i,) in rows)
+        await session.commit()
+        return ids
+
+
+async def delete_event(
+    factory: SessionFactory,
+    *,
+    owner_telegram_id: int,
+    event_id: int,
+) -> bool:
+    """Отмена События со всеми Напоминаниями (каскад); чужое → False."""
+    async with factory() as session:
+        event = await session.get(Event, event_id)
+        if event is None or event.owner_telegram_id != owner_telegram_id:
+            return False
+        await session.delete(event)
+        await session.commit()
+        return True

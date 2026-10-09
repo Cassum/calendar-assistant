@@ -3,13 +3,28 @@ from __future__ import annotations
 import pytest
 
 from calendar_assistant.router import (
+    KNOWN_NODES,
     NODE_CREATE_EVENT,
+    NODE_READ_EVENTS,
     NODE_UNRECOGNIZED,
+    NODE_UPDATE_EVENT,
     Route,
     apply_policy,
 )
+from calendar_assistant.router.laya import CRITERIA as LAYA_CRITERIA
 from calendar_assistant.router.laya import LayaRouter
+from calendar_assistant.router.llm import SYSTEM_PROMPT as LLM_SYSTEM_PROMPT
 from calendar_assistant.router.llm import LLMRouter
+
+
+class TestLabelCoverage:
+    def test_laya_criteria_match_known_nodes(self):
+        """CRITERIA laya и enum Роутера не расходятся ни на одну метку."""
+        assert set(LAYA_CRITERIA) == set(KNOWN_NODES)
+
+    def test_llm_prompt_lists_every_label(self):
+        for label in KNOWN_NODES:
+            assert f"- {label}:" in LLM_SYSTEM_PROMPT
 
 
 class TestApplyPolicy:
@@ -59,6 +74,14 @@ class TestLLMRouter:
         assert r.node == NODE_CREATE_EVENT
         assert r.confidence is None
         assert r.layer == "llm"
+
+    async def test_routes_new_crud_labels(self):
+        router = LLMRouter(FakeCompleter({"node": NODE_READ_EVENTS, "reason": "просьба показать"}))
+        r = await router.route("что у меня завтра")
+        assert r.node == NODE_READ_EVENTS
+        router = LLMRouter(FakeCompleter({"node": NODE_UPDATE_EVENT, "reason": "перенос"}))
+        r = await router.route("перенести встречу")
+        assert r.node == NODE_UPDATE_EVENT
 
     async def test_llm_error_fails_open(self):
         router = LLMRouter(FakeCompleter(raise_exc=RuntimeError("boom")))

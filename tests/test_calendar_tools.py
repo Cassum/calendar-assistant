@@ -4,14 +4,22 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
-from calendar_assistant.calendar_tools import SqliteCalendarTools, _clamp_offset
+from calendar_assistant.calendar_tools import (
+    DeletedEvent,
+    SqliteCalendarTools,
+    _clamp_offset,
+    _mentions,
+)
+from calendar_assistant.db import repo
 from calendar_assistant.db.base import Base
-from calendar_assistant.db.models import Event
+from calendar_assistant.db.models import STATUS_PENDING, Event, Reminder
 from calendar_assistant.db.repo import SessionFactory
 from calendar_assistant.db.session import create_engine_and_sessions
 
 NOW = datetime(2026, 10, 1, 14, 45, tzinfo=UTC)
 STARTS_IN_2H = NOW + timedelta(hours=2)
+DAY1 = datetime(2026, 10, 5, 12, 0, tzinfo=UTC)
+DAY2 = datetime(2026, 10, 6, 12, 0, tzinfo=UTC)
 
 
 class TestClampOffset:
@@ -94,4 +102,201 @@ class TestCreateEventWithReminderClamp:
         assert made.offset_minutes == 30
         assert made.fire_at == STARTS_IN_2H - timedelta(minutes=30)
         assert await _stored_offsets(factory) == [30]
+        await engine.dispose()
+
+
+class TestMentions:
+    def test_morphology_matches_by_stem(self):
+        assert _mentions("Встреча с Иваном", "встречу с Иваном")
+
+    def test_foreign_reference_no_match(self):
+        assert not _mentions("Встреча с Иваном", "приём у стоматолога")
+
+    def test_empty_reference_matches_anything(self):
+        assert _mentions("Встреча", None)
+        assert _mentions("Встреча", "")
+        assert _mentions("Встреча", "с")  # только служебные слова — не фильтр
+
+
+async def _seed_event(
+    factory: SessionFactory,
+    *,
+    title: str,
+    starts_at: datetime,
+    offset: int | None = None,
+    owner: int = 777,
+) -> int:
+    await repo.upsert_user(factory, owner)
+    event_id = await repo.create_event(
+        factory,
+        owner_telegram_id=owner,
+        title=title,
+        starts_at=starts_at,
+        reminder_offset_minutes=offset,
+    )
+    await repo.add_reminder(
+        factory, event_id=event_id, fire_at=starts_at - timedelta(minutes=offset or 0)
+    )
+    return event_id
+
+
+class TestFindEvents:
+    async def test_day_filter_selects_only_that_day(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        await _seed_event(factory, title="Утренняя", starts_at=DAY1)
+        await _seed_event(factory, title="Вечерняя", starts_at=DAY2)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        found = await tools.find_events(telegram_id=777, day=DAY1)
+        assert [f.title for f in found] == ["Утренняя"]
+        await engine.dispose()
+
+    async def test_reference_matches_by_stem(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        await _seed_event(factory, title="Встреча с Иваном", starts_at=DAY1)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        found = await tools.find_events(telegram_id=777, reference="встречу с Иваном")
+        assert [f.title for f in found] == ["Встреча с Иваном"]
+        await engine.dispose()
+
+    async def test_reference_miss_returns_empty(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        await _seed_event(factory, title="Встреча с Иваном", starts_at=DAY1)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        found = await tools.find_events(telegram_id=777, reference="стоматолог")
+        assert found == []
+        await engine.dispose()
+
+    async def test_no_filters_returns_all_in_order(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        await _seed_event(factory, title="Вторая", starts_at=DAY2)
+        await _seed_event(factory, title="Первая", starts_at=DAY1)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        found = await tools.find_events(telegram_id=777)
+        assert [f.title for f in found] == ["Первая", "Вторая"]
+        await engine.dispose()
+
+    async def test_foreign_owner_ignored(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        await _seed_event(factory, title="Чужая", starts_at=DAY1, owner=888)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        found = await tools.find_events(telegram_id=777)
+        assert found == []
+        await engine.dispose()
+
+    async def test_default_offset_applied_in_candidate(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        await _seed_event(factory, title="Встреча", starts_at=DAY1, offset=None)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=45)
+        found = await tools.find_events(telegram_id=777)
+        assert found[0].reminder_offset_minutes == 45
+        await engine.dispose()
+
+
+class TestUpdateEvent:
+    async def test_move_recalculates_pending_reminder(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        event_id = await _seed_event(factory, title="Встреча", starts_at=DAY1, offset=30)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        updated = await tools.update_event(
+            telegram_id=777, event_id=event_id, starts_at=DAY2, now=NOW
+        )
+        assert updated is not None
+        assert updated.starts_at == DAY2
+        assert updated.offset_minutes == 30
+        assert updated.fire_at == DAY2 - timedelta(minutes=30)
+        event = await repo.get_event(factory, owner_telegram_id=777, event_id=event_id)
+        assert repo.as_utc(event.starts_at) == DAY2
+        pending = [r for r in event.reminders if r.status == STATUS_PENDING]
+        assert len(pending) == 1
+        assert repo.as_utc(pending[0].fire_at) == DAY2 - timedelta(minutes=30)
+        await engine.dispose()
+
+    async def test_title_only_keeps_reminder(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        event_id = await _seed_event(factory, title="Встреча", starts_at=DAY1, offset=30)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        updated = await tools.update_event(
+            telegram_id=777, event_id=event_id, title="Планёрка", now=NOW
+        )
+        assert updated.title == "Планёрка"
+        assert updated.starts_at == DAY1
+        assert updated.fire_at == DAY1 - timedelta(minutes=30)
+        event = await repo.get_event(factory, owner_telegram_id=777, event_id=event_id)
+        assert event.title == "Планёрка"
+        assert repo.as_utc(event.starts_at) == DAY1
+        pending = [r for r in event.reminders if r.status == STATUS_PENDING]
+        assert repo.as_utc(pending[0].fire_at) == DAY1 - timedelta(minutes=30)
+        await engine.dispose()
+
+    async def test_offset_change_updates_stored_and_fire(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        event_id = await _seed_event(factory, title="Встреча", starts_at=DAY1, offset=30)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        updated = await tools.update_event(
+            telegram_id=777, event_id=event_id, reminder_offset_minutes=10, now=NOW
+        )
+        assert updated.offset_minutes == 10
+        assert updated.fire_at == DAY1 - timedelta(minutes=10)
+        event = await repo.get_event(factory, owner_telegram_id=777, event_id=event_id)
+        assert event.reminder_offset_minutes == 10
+        pending = [r for r in event.reminders if r.status == STATUS_PENDING]
+        assert repo.as_utc(pending[0].fire_at) == DAY1 - timedelta(minutes=10)
+        await engine.dispose()
+
+    async def test_offset_clamped_when_fire_lands_in_past(self, tmp_path):
+        """Перенос в ближайшее будущее: сдвиг 10 минут не помещается → без сдвига."""
+        engine, factory = await _db(tmp_path)
+        event_id = await _seed_event(factory, title="Встреча", starts_at=DAY1, offset=10)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        new_starts = NOW + timedelta(minutes=5)
+        updated = await tools.update_event(
+            telegram_id=777, event_id=event_id, starts_at=new_starts,
+            reminder_offset_minutes=10, now=NOW,
+        )
+        assert updated.offset_minutes == 0
+        assert updated.fire_at == new_starts
+        event = await repo.get_event(factory, owner_telegram_id=777, event_id=event_id)
+        assert event.reminder_offset_minutes is None  # override снят
+        pending = [r for r in event.reminders if r.status == STATUS_PENDING]
+        assert repo.as_utc(pending[0].fire_at) == new_starts
+        await engine.dispose()
+
+    async def test_wrong_owner_returns_none_and_keeps_event(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        event_id = await _seed_event(factory, title="Встреча", starts_at=DAY1)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        updated = await tools.update_event(
+            telegram_id=888, event_id=event_id, title="Хак", now=NOW
+        )
+        assert updated is None
+        event = await repo.get_event(factory, owner_telegram_id=777, event_id=event_id)
+        assert event.title == "Встреча"
+        await engine.dispose()
+
+    async def test_missing_event_returns_none(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        assert await tools.update_event(telegram_id=777, event_id=404, now=NOW) is None
+        await engine.dispose()
+
+
+class TestDeleteEvent:
+    async def test_delete_removes_event_and_reminders(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        event_id = await _seed_event(factory, title="Встреча", starts_at=DAY1, offset=30)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        deleted = await tools.delete_event(telegram_id=777, event_id=event_id)
+        assert deleted == DeletedEvent(event_id=event_id, title="Встреча", starts_at=DAY1)
+        assert await repo.get_event(factory, owner_telegram_id=777, event_id=event_id) is None
+        async with factory() as session:
+            rows = (await session.execute(select(Reminder))).all()
+        assert rows == []
+        await engine.dispose()
+
+    async def test_wrong_owner_keeps_event(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        event_id = await _seed_event(factory, title="Встреча", starts_at=DAY1)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        assert await tools.delete_event(telegram_id=888, event_id=event_id) is None
+        assert await repo.get_event(factory, owner_telegram_id=777, event_id=event_id) is not None
         await engine.dispose()
