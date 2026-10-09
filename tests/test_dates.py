@@ -98,3 +98,40 @@ def test_duration_through_hours_untouched():
         "встреча через 14 часов", now=datetime(2026, 9, 30, 20, 18)
     )
     assert got == _expect(datetime(2026, 10, 1, 10, 18))
+
+
+def test_absolute_date_with_time():
+    # регресс: «01.10.2026 14:00» — dateparser терял день (давал сегодня)
+    got = extract_event_datetime(
+        "удали «Встреча» — 01.10.2026 14:00", now=datetime(2026, 10, 2, 0, 10)
+    )
+    assert got == _expect(datetime(2026, 10, 1, 14, 0))
+
+
+def test_absolute_date_with_time_before_date():
+    got = extract_event_datetime(
+        "встреча в 11:00 03.10.2026", now=datetime(2026, 10, 2, 0, 10)
+    )
+    assert got == _expect(datetime(2026, 10, 3, 11, 0))
+
+
+def test_absolute_date_without_time_is_midnight():
+    got = extract_event_datetime("встреча 15.11.2026", now=datetime(2026, 10, 2, 0, 10))
+    assert got == _expect(datetime(2026, 11, 15, 0, 0))
+
+
+def test_absolute_date_single_digit_day():
+    got = extract_event_datetime("покупки 3.10.2026", now=datetime(2026, 10, 2, 0, 10))
+    assert got == _expect(datetime(2026, 10, 3, 0, 0))
+
+
+def test_invalid_absolute_date_falls_back():
+    # 31.02.2026 не существует — уходим в общий разбор dateparser
+    assert extract_event_datetime("встреча 31.02.2026", now=BASE) is not None
+
+
+def test_absolute_date_in_past_is_not_shifted():
+    got = extract_event_datetime(
+        "покажи 30.09.2026 22:13", now=datetime(2026, 10, 2, 0, 10)
+    )
+    assert got == _expect(datetime(2026, 9, 30, 22, 13))

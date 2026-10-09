@@ -18,6 +18,12 @@ _OFFSET_TEXT_RE = re.compile(
 # прошедшем времени отдаёт мусор (1 сентября) — дату собираем сами
 _TIME_ONLY_RE = re.compile(r"^(?:в\s+)?(\d{1,2}:\d{2})$", re.IGNORECASE)
 
+# «01.10.2026» — формат, которым бот сам печатает события (strftime %d.%m.%Y):
+# dateparser в strategy=split видит только год и подставляет дату RELATIVE_BASE
+_ABS_DATE_RE = re.compile(r"(?<!\d)(\d{1,2})\.(\d{1,2})\.(\d{4})(?!\d)")
+# время в любом месте реплики — к абсолютной дате
+_CLOCK_ANY_RE = re.compile(r"\b(\d{1,2}):(\d{2})\b")
+
 # «в 14 часов» — время, а не длительность: dateparser иначе даёт «база +14ч»
 _CLOCK_RE = re.compile(r"\bв\s+(\d{1,2})\s*час(?:ов|а)?\b", re.IGNORECASE)
 # «в 10 утра» / «в 9 вечера» — час в HH:00, вечер/ночь со сдвигом на 12
@@ -45,15 +51,35 @@ def _local_naive_base(now: datetime | None) -> datetime:
     return now
 
 
+def _absolute_datetime(text: str) -> datetime | None:
+    """«01.10.2026 [в] 14:00» — дата в формате бота, без трактовки dateparser."""
+    m = _ABS_DATE_RE.search(text)
+    if m is None:
+        return None
+    day, month, year = (int(g) for g in m.groups())
+    clock = _CLOCK_ANY_RE.search(text)
+    hour, minute = (int(clock.group(1)), int(clock.group(2))) if clock else (0, 0)
+    try:
+        naive = datetime(year, month, day, hour, minute)
+    except ValueError:  # 31.02.2026 — уходим в общий разбор
+        return None
+    return naive.replace(tzinfo=get_localzone()).astimezone(UTC)
+
+
 def extract_event_datetime(text: str, now: datetime | None = None) -> datetime | None:
     """Дата/время СОБЫТИЯ из реплики — детерминированный слой, не LLM.
 
     dateparser (ru) + RELATIVE_BASE=now: «завтра», «через 2 дня», «в пятницу».
+    Абсолютная дата «01.10.2026» разбирается кодом — dateparser теряет день.
     Возвращает aware UTC или None, если даты события нет (одни сдвиги не в счёт).
     """
+    normalized = _normalize_times(text)
+    absolute = _absolute_datetime(normalized)
+    if absolute is not None:
+        return absolute
     base = _local_naive_base(now)
     matches = search_dates(
-        _normalize_times(text),
+        normalized,
         languages=["ru"],
         settings={"RELATIVE_BASE": base, "PREFER_DATES_FROM": "future"},
     )
