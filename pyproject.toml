@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = [
+    "aiosqlite>=0.22.1",
     "aiogram>=3.31.0",
     "alembic>=1.20.0",
     "apscheduler>=3.11.3",
@@ -21,6 +22,7 @@ dependencies = [
     "pyyaml>=6.0.3",
     "sqlalchemy[asyncio]>=2.1.1",
     "structlog>=26.1.0",
+    "torch>=2.14.0",
     "tzlocal>=5.4.4",
 ]
 
@@ -42,9 +44,20 @@ select = ["E", "F", "I", "B", "UP"]
 requires = ["uv_build>=0.12.1,<0.13.0"]
 build-backend = "uv_build"
 
+# В Docker (linux) собираем CPU-вариант torch — иначе CUDA-сборка раздувает образ до ~7 ГБ.
+# Локально (Windows) torch берётся из PyPI как есть.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", marker = "sys_platform == 'linux'" },
+]
+
 [dependency-groups]
 dev = [
-    "aiosqlite>=0.22.1",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
     "ruff>=0.15.22",
