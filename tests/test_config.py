@@ -15,6 +15,8 @@ def clean_env(monkeypatch):
     monkeypatch.setattr(config_mod, "load_dotenv", lambda *a, **k: None)
     monkeypatch.setenv("BOT_TOKEN", "test-token")
     monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("LLM_BASE_URL", raising=False)
 
 
 def _write_yaml(tmp_path: Path, llm_block: str) -> Path:
@@ -81,3 +83,29 @@ class TestLoadConfig:
         p = _write_yaml(tmp_path, '  provider: "grok"\n  model: "m"\n')
         with pytest.raises(ConfigError, match="provider"):
             load_config(p)
+
+
+class TestEnvOverrides:
+    def test_database_url_env_override(self, clean_env, monkeypatch, tmp_path):
+        monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:////app/data/calendar.db")
+        p = _write_yaml(tmp_path, '  provider: "ollama"\n  model: "qwen3:8b"\n')
+        cfg = load_config(p)
+        assert cfg.database_url == "sqlite+aiosqlite:////app/data/calendar.db"
+
+    def test_database_url_defaults_without_env(self, clean_env, monkeypatch, tmp_path):
+        monkeypatch.delenv("DATABASE_URL", raising=False)
+        p = _write_yaml(tmp_path, '  provider: "ollama"\n  model: "qwen3:8b"\n')
+        cfg = load_config(p)
+        assert cfg.database_url == "sqlite+aiosqlite:///./calendar.db"
+
+    def test_llm_base_url_env_override(self, clean_env, monkeypatch, tmp_path):
+        monkeypatch.setenv("LLM_BASE_URL", "http://host.docker.internal:11434/v1")
+        p = _write_yaml(tmp_path, '  provider: "ollama"\n  model: "qwen3:8b"\n')
+        cfg = load_config(p)
+        assert cfg.llm.base_url == "http://host.docker.internal:11434/v1"
+
+    def test_llm_base_url_defaults_without_env(self, clean_env, monkeypatch, tmp_path):
+        monkeypatch.delenv("LLM_BASE_URL", raising=False)
+        p = _write_yaml(tmp_path, '  provider: "ollama"\n  model: "qwen3:8b"\n')
+        cfg = load_config(p)
+        assert cfg.llm.base_url == "http://localhost:11434/v1"

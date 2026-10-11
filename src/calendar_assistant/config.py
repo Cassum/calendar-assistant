@@ -117,6 +117,12 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         public_key=_optional_env("LANGFUSE_PUBLIC_KEY"),
         secret_key=_optional_env("LANGFUSE_SECRET_KEY"),
     )
+    # Env-переопределения для Docker: путь БД внутри контейнера и ollama на хосте.
+    # В .env их не держим — локальный запуск должен идти с дефолтами из config.yaml.
+    if database_url := _optional_env("DATABASE_URL"):
+        raw["database_url"] = database_url
+    if base_url := _optional_env("LLM_BASE_URL"):
+        llm_raw["base_url"] = base_url
     try:
         return Config(**raw)
     except ValidationError as e:
