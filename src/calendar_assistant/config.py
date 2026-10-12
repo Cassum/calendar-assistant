@@ -21,17 +21,20 @@ class BotConfig(BaseModel):
 _DEFAULT_BASE_URLS: dict[str, str] = {
     "openai": "https://api.openai.com/v1",
     "ollama": "http://localhost:11434/v1",
+    "yandex": "https://ai.api.cloud.yandex.net/v1",
 }
 # Ollama ключ не проверяет, но SDK требует непустую строку
 _OLLAMA_DUMMY_KEY = "ollama"
 
 
 class LLMConfig(BaseModel):
-    provider: Literal["openai", "ollama"] = "openai"
+    provider: Literal["openai", "ollama", "yandex"] = "openai"
     base_url: str = ""
     model: str
     temperature: float = 0.1
     api_key: SecretStr = SecretStr("")
+    # ID папки Яндекс Облака — только для yandex: собирается в URI модели gpt://<folder>/<model>/latest
+    folder_id: str = ""
     # внешний таймаут одного вызова LLM, секунды (провайдеры подвешивают ответы)
     timeout: float = 90.0
 
@@ -39,6 +42,16 @@ class LLMConfig(BaseModel):
     def _provider_defaults(self) -> LLMConfig:
         if not self.base_url:
             self.base_url = _DEFAULT_BASE_URLS[self.provider]
+        # Yandex: model в конфиге — название, полный URI gpt://<folder>/<model>/latest
+        # собираем сами; заданный полный URI оставляем как есть (идемпотентно)
+        if self.provider == "yandex" and not self.model.startswith("gpt://"):
+            if not self.folder_id:
+                raise ValueError(
+                    "folder_id обязателен для yandex, чтобы собрать URI модели — "
+                    "укажи ID папки Яндекс Облака в config.yaml (или env YANDEX_FOLDER_ID) "
+                    "либо задай model полным URI вида gpt://<folder_id>/<имя>/latest"
+                )
+            self.model = f"gpt://{self.folder_id}/{self.model}/latest"
         if not self.api_key.get_secret_value():
             if self.provider != "ollama":
                 raise ValueError(
@@ -106,9 +119,10 @@ def load_config(path: str | Path = "config.yaml") -> Config:
     raw.setdefault("bot", {})["token"] = _require_env("BOT_TOKEN")
     llm_raw = raw.setdefault("llm", {})
     provider = llm_raw.get("provider", "openai")
-    if provider not in ("openai", "ollama"):
+    if provider not in ("openai", "ollama", "yandex"):
         raise ConfigError(
-            f'неизвестный llm.provider "{provider}" в {p} — допустимы: "openai" | "ollama"'
+            f'неизвестный llm.provider "{provider}" в {p} — '
+            'допустимы: "openai" | "ollama" | "yandex"'
         )
     if provider == "ollama":
         # Ollama работает без ключа; LLM_API_KEY игнорируется
@@ -119,6 +133,10 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         public_key=_optional_env("LANGFUSE_PUBLIC_KEY"),
         secret_key=_optional_env("LANGFUSE_SECRET_KEY"),
     )
+    # YANDEX_FOLDER_ID (Docker/CI) перекрывает config.yaml только когда задан —
+    # локально достаточно folder_id в самом yaml
+    if provider == "yandex" and (env_folder := _optional_env("YANDEX_FOLDER_ID")):
+        llm_raw["folder_id"] = env_folder
     # Env-переопределения для Docker: путь БД внутри контейнера и ollama на хосте.
     # В .env их не держим — локальный запуск должен идти с дефолтами из config.yaml.
     if database_url := _optional_env("DATABASE_URL"):

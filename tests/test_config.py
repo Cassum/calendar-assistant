@@ -15,6 +15,7 @@ def clean_env(monkeypatch):
     monkeypatch.setattr(config_mod, "load_dotenv", lambda *a, **k: None)
     monkeypatch.setenv("BOT_TOKEN", "test-token")
     monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("YANDEX_FOLDER_ID", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("LLM_BASE_URL", raising=False)
 
@@ -47,6 +48,77 @@ class TestLLMConfigDefaults:
     def test_unknown_provider_rejected(self):
         with pytest.raises(ValidationError):
             LLMConfig(provider="grok", model="m", api_key="k")  # type: ignore[arg-type]
+
+
+class TestYandexProvider:
+    def test_yandex_default_base_url(self):
+        cfg = LLMConfig(
+            provider="yandex",
+            model="yandexgpt-5-lite",
+            api_key="AQV-test",
+            folder_id="b1g-fold",
+        )
+        assert cfg.base_url == "https://ai.api.cloud.yandex.net/v1"
+        # model в конфиге — название; полный URI собирается из folder_id
+        assert cfg.model == "gpt://b1g-fold/yandexgpt-5-lite/latest"
+
+    def test_yandex_full_uri_taken_as_is(self):
+        """Полный URI в model принимается без folder_id и не пересобирается."""
+        cfg = LLMConfig(
+            provider="yandex",
+            model="gpt://b1g-fold/yandexgpt/latest",
+            api_key="AQV-test",
+        )
+        assert cfg.model == "gpt://b1g-fold/yandexgpt/latest"
+
+    def test_yandex_requires_folder_id_for_bare_model(self):
+        with pytest.raises(ValidationError, match="folder_id"):
+            LLMConfig(provider="yandex", model="yandexgpt-5-lite", api_key="AQV-test")
+
+    def test_yandex_requires_api_key(self):
+        with pytest.raises(ValidationError, match="api_key"):
+            LLMConfig(provider="yandex", model="m", folder_id="b1g-fold")
+
+    def test_load_config_yandex_folder_from_yaml(self, clean_env, monkeypatch, tmp_path):
+        monkeypatch.setenv("LLM_API_KEY", "AQV-secret")
+        p = tmp_path / "config.yaml"
+        p.write_text(
+            'llm:\n  provider: "yandex"\n  model: "yandexgpt-5-lite"'
+            '\n  folder_id: "b1g-fold"\nbot:\n  token: x\n',
+            encoding="utf-8",
+        )
+        cfg = load_config(p)
+        assert cfg.llm.provider == "yandex"
+        assert cfg.llm.api_key.get_secret_value() == "AQV-secret"
+        assert cfg.llm.folder_id == "b1g-fold"
+        assert cfg.llm.model == "gpt://b1g-fold/yandexgpt-5-lite/latest"
+        assert cfg.llm.base_url == "https://ai.api.cloud.yandex.net/v1"
+
+    def test_load_config_yandex_env_folder_injected(self, clean_env, monkeypatch, tmp_path):
+        """folder_id в yaml не обязателен: подставляется из env YANDEX_FOLDER_ID."""
+        monkeypatch.setenv("LLM_API_KEY", "AQV-secret")
+        monkeypatch.setenv("YANDEX_FOLDER_ID", "b1g-env")
+        p = _write_yaml(tmp_path, '  provider: "yandex"\n  model: "yandexgpt-5-lite"\n')
+        cfg = load_config(p)
+        assert cfg.llm.folder_id == "b1g-env"
+        assert cfg.llm.model == "gpt://b1g-env/yandexgpt-5-lite/latest"
+
+    def test_load_config_yandex_env_folder_overrides_yaml(self, clean_env, monkeypatch, tmp_path):
+        monkeypatch.setenv("LLM_API_KEY", "AQV-secret")
+        monkeypatch.setenv("YANDEX_FOLDER_ID", "b1g-env")
+        p = _write_yaml(
+            tmp_path,
+            '  provider: "yandex"\n  model: "yandexgpt-5-lite"\n  folder_id: "b1g-yaml"\n',
+        )
+        cfg = load_config(p)
+        assert cfg.llm.folder_id == "b1g-env"
+        assert cfg.llm.model == "gpt://b1g-env/yandexgpt-5-lite/latest"
+
+    def test_load_config_yandex_without_folder_fails(self, clean_env, monkeypatch, tmp_path):
+        monkeypatch.setenv("LLM_API_KEY", "AQV-secret")
+        p = _write_yaml(tmp_path, '  provider: "yandex"\n  model: "yandexgpt-5-lite"\n')
+        with pytest.raises(ConfigError, match="folder_id"):
+            load_config(p)
 
 
 class TestLoadConfig:

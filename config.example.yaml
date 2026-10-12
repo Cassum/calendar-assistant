@@ -4,10 +4,12 @@
 
 llm:
   # провайдер: "openai" — любой OpenAI-совместимый endpoint (OpenRouter и т.п.),
-  #             "ollama" — локальный Ollama (https://docs.ollama.com/api/openai-compatibility)
+  #             "ollama" — локальный Ollama (https://docs.ollama.com/api/openai-compatibility),
+  #             "yandex" — Yandex AI Studio (OpenAI-совместимый API)
   provider: "openai"
   # base_url необязателен: у "ollama" — http://localhost:11434/v1,
-  # у "openai" — https://api.openai.com/v1; если нужен другой хост/порт — укажи явно
+  # у "openai" — https://api.openai.com/v1, у "yandex" — https://ai.api.cloud.yandex.net/v1;
+  # если нужен другой хост/порт — укажи явно
   base_url: "https://openrouter.ai/api/v1"
   model: "openai/gpt-4o-mini"
   temperature: 0.1
@@ -17,6 +19,14 @@ llm:
   # provider: "ollama"
   # base_url: "http://localhost:11434/v1"   # необязателен, это дефолт
   # model: "qwen3:8b"                      # модель должна быть уже: ollama pull qwen3:8b
+
+  # Yandex AI Studio: model — название модели (список: GET /v1/models), полный URI
+  # gpt://<folder_id>/<имя>/latest собирается автоматически; folder_id — ID папки
+  # Яндекс Облака, можно вместо yaml задать в .env как YANDEX_FOLDER_ID;
+  # полный URI в model тоже принимается как есть
+  # provider: "yandex"
+  # folder_id: "b1gxxxxxxxxxxxxxxx"
+  # model: "yandexgpt-5-lite"
 
 router:
   # роутер: "llm" | "laya" (подмена без правок графа)
