@@ -39,7 +39,7 @@ from calendar_assistant.router import make_router
 
 log = get_logger(__name__)
 
-HOLDOUT_CHAT_ID = 42
+EVALS_CHAT_ID = 42
 # гейты фазы 2 (docs/PLAN.md): критика даты/времени — ноль; слоты и tool-call — пороги
 GATE_DATETIME_CRITICAL = 0
 GATE_SLOTS_RATE = 0.90
@@ -109,7 +109,7 @@ class Expect(BaseModel):
 
 
 class Case(BaseModel):
-    """Один кейс holdout: одна или несколько реплик (многотёрн — Подтверждение)."""
+    """Один кейс evals: одна или несколько реплик (многотёрн — Подтверждение)."""
 
     id: str
     message: str | None = None
@@ -216,7 +216,7 @@ def load_cases(path: str | Path) -> list[Case]:
     """Кейсы из JSONL: одна JSON-запись на строку, пустые строки пропускаются."""
     p = Path(path)
     if not p.exists():
-        raise CaseFormatError(f"{p} не найден — создай набор кейсов (см. holdout/cases.jsonl)")
+        raise CaseFormatError(f"{p} не найден — создай набор кейсов (см. evals/cases.jsonl)")
     cases: list[Case] = []
     seen: set[str] = set()
     for lineno, line in enumerate(p.read_text(encoding="utf-8").splitlines(), start=1):
@@ -464,7 +464,7 @@ def evaluate_case(
 
 
 @dataclass
-class HoldoutReport:
+class EvalReport:
     cases_path: str
     total: int
     cases_ok: int
@@ -551,7 +551,7 @@ def _safe_filename(case_id: str) -> str:
 
 
 async def _load_actual_events(factory) -> list[ActualEvent]:
-    rows = await repo.find_events(factory, owner_telegram_id=HOLDOUT_CHAT_ID)
+    rows = await repo.find_events(factory, owner_telegram_id=EVALS_CHAT_ID)
     return [
         ActualEvent(
             title=row.title,
@@ -589,7 +589,7 @@ async def _run_case(
     try:
         for seed in case.seed or []:
             await tools.create_event_with_reminder(
-                telegram_id=HOLDOUT_CHAT_ID,
+                telegram_id=EVALS_CHAT_ID,
                 title=seed.title,
                 starts_at=seed_moment(seed, now_local),
                 reminder_offset_minutes=seed.offset_minutes,
@@ -597,7 +597,7 @@ async def _run_case(
         state: dict = {}
         t0 = time.perf_counter()
         for message in case.turns():
-            state = await graph.ainvoke({"message": message, "chat_id": HOLDOUT_CHAT_ID})
+            state = await graph.ainvoke({"message": message, "chat_id": EVALS_CHAT_ID})
         duration_ms = (time.perf_counter() - t0) * 1000
         actual = await _load_actual_events(factory)
     finally:
@@ -613,13 +613,13 @@ async def _run_case(
     )
 
 
-async def run_holdout(
+async def run_evals(
     *,
-    cases_path: str | Path = "holdout/cases.jsonl",
-    report_path: str | Path = "docs/holdout-report.md",
+    cases_path: str | Path = "evals/cases.jsonl",
+    report_path: str | Path = "docs/evals-report.md",
     config_path: str | Path = "config.yaml",
     limit: int | None = None,
-) -> HoldoutReport:
+) -> EvalReport:
     """Прогнать набор кейсов через реальный стек (LLM + роутер + SQLite) и записать отчёт."""
     cases = load_cases(cases_path)
     if limit is not None:
@@ -629,7 +629,7 @@ async def run_holdout(
     router = make_router(cfg, counting)
     tz = get_localzone()
     evaluations: list[CaseEvaluation] = []
-    with tempfile.TemporaryDirectory(prefix="calendar-assistant-holdout-") as td:
+    with tempfile.TemporaryDirectory(prefix="calendar-assistant-evals-") as td:
         workdir = Path(td)
         template_db = workdir / "template.db"
         _upgrade_db(_db_url(template_db))
@@ -646,14 +646,14 @@ async def run_holdout(
             evaluations.append(evaluation)
             verdict = "ok" if evaluation.ok else "FAIL"
             log.info(
-                "holdout.case",
+                "evals.case",
                 index=i,
                 total=len(cases),
                 case_id=case.id,
                 verdict=verdict,
                 duration_ms=round(evaluation.duration_ms),
             )
-    report = HoldoutReport(
+    report = EvalReport(
         cases_path=str(cases_path),
         total=len(evaluations),
         cases_ok=sum(1 for e in evaluations if e.ok),
@@ -676,10 +676,10 @@ async def run_holdout(
     return report
 
 
-def render_report(report: HoldoutReport) -> str:
+def render_report(report: EvalReport) -> str:
     """Отчёт markdown: метрики с гейтами, сбойные кейсы, условия прогона."""
     lines = [
-        "# Holdout-отчёт",
+        "# Eval-отчёт",
         "",
         f"- Дата прогона: {datetime.now(UTC).astimezone().strftime('%Y-%m-%d %H:%M %Z')}",
         f"- Кейсы: `{report.cases_path}` ({report.total}), прошли: {report.cases_ok}",
@@ -737,7 +737,7 @@ def render_report(report: HoldoutReport) -> str:
             "## Как перезапустить",
             "",
             "```bash",
-            "uv run python scripts/run_holdout.py --cases holdout/cases.jsonl",
+            "uv run python scripts/run_evals.py --cases evals/cases.jsonl",
             "```",
             "",
         ]
@@ -745,18 +745,18 @@ def render_report(report: HoldoutReport) -> str:
     return "\n".join(lines)
 
 
-def run_holdout_cli(argv: list[str] | None = None) -> int:
+def run_evals_cli(argv: list[str] | None = None) -> int:
     """CLI: 0 — гейты пройдены, 1 — гейт(ы) провалены, 2 — ошибка запуска."""
-    parser = argparse.ArgumentParser(description="Прогон holdout-кейсов через реальный стек бота")
-    parser.add_argument("--cases", default="holdout/cases.jsonl", help="путь к JSONL с кейсами")
-    parser.add_argument("--report", default="docs/holdout-report.md", help="куда записать отчёт")
+    parser = argparse.ArgumentParser(description="Прогон evals-кейсов через реальный стек бота")
+    parser.add_argument("--cases", default="evals/cases.jsonl", help="путь к JSONL с кейсами")
+    parser.add_argument("--report", default="docs/evals-report.md", help="куда записать отчёт")
     parser.add_argument("--config", default="config.yaml", help="конфиг бота (LLM/роутер)")
     parser.add_argument("--limit", type=int, default=None, help="прогнать только первые N кейсов")
     args = parser.parse_args(argv)
     setup_logging("WARNING", None)
     try:
         report = asyncio.run(
-            run_holdout(
+            run_evals(
                 cases_path=args.cases,
                 report_path=args.report,
                 config_path=args.config,
@@ -764,7 +764,7 @@ def run_holdout_cli(argv: list[str] | None = None) -> int:
             )
         )
     except Exception as e:  # CLI-граница: любую ошибку прогона печатаем и возвращаем кодом 2
-        print(f"holdout: ошибка запуска: {e}")
+        print(f"evals: ошибка запуска: {e}")
         return 2
     print(f"кейсы: {report.cases_ok}/{report.total} ok, отчёт: {args.report}")
     for name, passed, detail in report.gates():

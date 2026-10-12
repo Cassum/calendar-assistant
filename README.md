@@ -59,18 +59,18 @@ uv run calendar-assistant
 - `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` — включают трейсы (опционально);
 - `DATABASE_URL`, `LLM_BASE_URL` — переопределения для Docker-окружения.
 
-## Holdout
+## Eval
 
 Прогон фиксированного набора русских реплик через реальный стек (LLM + роутер + SQLite)
 со сверкой ожиданий:
 
 ```bash
-uv run python scripts/run_holdout.py                # весь набор
-uv run python scripts/run_holdout.py --limit 5      # дымовой прогон
+uv run python scripts/run_evals.py                # весь набор
+uv run python scripts/run_evals.py --limit 5      # дымовой прогон
 ```
 
-Кейсы лежат в `holdout/cases.jsonl` (одна JSON-запись на строку), отчёт пишется в
-`docs/holdout-report.md`. Гейты фазы 2: ноль критических ошибок даты/времени, слоты
+Кейсы лежат в `evals/cases.jsonl` (одна JSON-запись на строку), отчёт пишется в
+`docs/evals-report.md`. Гейты фазы 2: ноль критических ошибок даты/времени, слоты
 exact-match ≥ 90%, валидность tool-call ≥ 95%; интент роутера и latency — справочно.
 Каждый кейс: `message` (или `messages` для диалога с подтверждением), опциональный `seed`
 (события, посаженные напрямую в БД) и `expect` (ожидаемый узел, события, реплика).

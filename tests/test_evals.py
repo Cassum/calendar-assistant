@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from calendar_assistant.holdout import (
+from calendar_assistant.evals import (
     ActualEvent,
     Case,
     CaseFormatError,
