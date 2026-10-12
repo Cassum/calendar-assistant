@@ -32,6 +32,8 @@ class LLMConfig(BaseModel):
     model: str
     temperature: float = 0.1
     api_key: SecretStr = SecretStr("")
+    # внешний таймаут одного вызова LLM, секунды (провайдеры подвешивают ответы)
+    timeout: float = 90.0
 
     @model_validator(mode="after")
     def _provider_defaults(self) -> LLMConfig:

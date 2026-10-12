@@ -38,11 +38,12 @@ class LLMClient:
         self._client = AsyncOpenAI(
             base_url=cfg.base_url,
             api_key=cfg.api_key.get_secret_value(),
-            timeout=60.0,  # бесплатные провайдеры подвешивают ответы минутами
+            timeout=cfg.timeout,  # SDK-таймаут из конфига (Yandex отвечает десятки секунд)
             max_retries=2,
         )
         self._model = cfg.model
         self._temperature = cfg.temperature
+        self._timeout = cfg.timeout
         # Ollama на /v1 сам включает thinking у think-моделей (qwen3.5 и т.п.):
         # +500 токенов рассуждений на ответ, минутные задержки и таймауты → выключаем
         self._extra_body = (
@@ -76,7 +77,7 @@ class LLMClient:
                 # внешний wait_for: SDK-таймаут провайдеры подвешивают
                 resp = await asyncio.wait_for(
                     self._client.chat.completions.create(**payload),
-                    timeout=90.0,
+                    timeout=self._timeout,
                 )
             except BadRequestError:
                 if (
