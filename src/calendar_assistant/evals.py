@@ -75,7 +75,8 @@ class SeedEvent(BaseModel):
     starts_at: datetime | None = None  # абсолютный ISO; иначе — относительные поля ниже
     in_minutes: int | None = None
     day_offset: int | None = None
-    time: str | None = None  # HH:MM вместе с day_offset
+    weekday: int | None = None  # 0 = понедельник; строго следующее вхождение (в свой день +7)
+    time: str | None = None  # HH:MM вместе с day_offset/weekday
     offset_minutes: int | None = None
 
 
@@ -85,7 +86,7 @@ class ExpectedEvent(BaseModel):
     title: str | None = None
     day_offset: int | None = None  # 0 = сегодня
     date: str | None = None  # YYYY-MM-DD, абсолютная дата
-    weekday: int | None = None  # 0 = понедельник
+    weekday: int | None = None  # 0 = понедельник; строго следующее вхождение (в свой день +7)
     time: str | None = None  # HH:MM; без него сверяем только дату
     rel_minutes: int | None = None  # «через N минут» с допуском
     offset_minutes: int | None = None  # эффективное смещение Напоминания
@@ -240,15 +241,20 @@ def load_cases(path: str | Path) -> list[Case]:
 
 
 def seed_moment(seed: SeedEvent, now_local: datetime) -> datetime:
-    """Момент старта посаженного события: абсолютный ISO > in_minutes > day_offset/time."""
+    """Момент старта посаженного события: абсолютный ISO > in_minutes > day_offset/weekday/time."""
     tz = now_local.tzinfo
     if seed.starts_at is not None:
         dt = seed.starts_at
         return dt if dt.tzinfo is not None else dt.replace(tzinfo=tz)
     if seed.in_minutes is not None:
         return now_local + timedelta(minutes=seed.in_minutes)
-    if seed.day_offset is not None:
-        day = now_local.date() + timedelta(days=seed.day_offset)
+    if seed.day_offset is not None or seed.weekday is not None:
+        if seed.weekday is not None:
+            # строго будущее: dateparser в день недели отдаёт +7 (PREFER_DATES_FROM=future)
+            days = (seed.weekday - now_local.weekday() - 1) % 7 + 1
+            day = now_local.date() + timedelta(days=days)
+        else:
+            day = now_local.date() + timedelta(days=seed.day_offset)
         hour, minute = _parse_hhmm(seed.time) if seed.time else (now_local.hour, now_local.minute)
         return datetime(day.year, day.month, day.day, hour, minute, tzinfo=tz)
     # дефолт: через 90 минут — гарантированно в будущем, find_events(day=None) его видит
@@ -265,7 +271,8 @@ def expected_moment(exp: ExpectedEvent, now_local: datetime) -> datetime | None:
     elif exp.day_offset is not None:
         day = now_local.date() + timedelta(days=exp.day_offset)
     elif exp.weekday is not None:
-        day = now_local.date() + timedelta(days=(exp.weekday - now_local.weekday()) % 7)
+        # строго будущее вхождение — как dateparser (PREFER_DATES_FROM=future, в свой день +7)
+        day = now_local.date() + timedelta(days=(exp.weekday - now_local.weekday() - 1) % 7 + 1)
     if day is None:
         return None
     hour, minute = _parse_hhmm(exp.time) if exp.time else (0, 0)
@@ -619,20 +626,25 @@ async def run_evals(
     report_path: str | Path = "docs/evals-report.md",
     config_path: str | Path = "config.yaml",
     limit: int | None = None,
+    llm_client: LLMClient | None = None,
 ) -> EvalReport:
-    """Прогнать набор кейсов через реальный стек (LLM + роутер + SQLite) и записать отчёт."""
+    """Прогнать набор кейсов через реальный стек (LLM + роутер + SQLite) и записать отчёт.
+
+    llm_client — готовый клиент вместо сборки из конфига (исследования, сравнение моделей).
+    """
     cases = load_cases(cases_path)
     if limit is not None:
         cases = cases[:limit]
     cfg = load_config(config_path)
-    counting = CountingLLM(LLMClient(cfg.llm))
+    counting = CountingLLM(llm_client if llm_client is not None else LLMClient(cfg.llm))
     router = make_router(cfg, counting)
     tz = get_localzone()
     evaluations: list[CaseEvaluation] = []
     with tempfile.TemporaryDirectory(prefix="calendar-assistant-evals-") as td:
         workdir = Path(td)
         template_db = workdir / "template.db"
-        _upgrade_db(_db_url(template_db))
+        # апгрейд синхронный и внутри зовёт asyncio.run — уводим в поток мимо текущего цикла
+        await asyncio.to_thread(_upgrade_db, _db_url(template_db))
         for i, case in enumerate(cases, start=1):
             evaluation = await _run_case(
                 case,

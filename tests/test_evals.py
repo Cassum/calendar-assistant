@@ -55,6 +55,11 @@ class TestExpectedMoment:
         exp = ExpectedEvent(weekday=5, time="11:00")
         assert expected_moment(exp, NOW) == datetime(2026, 10, 10, 11, 0, tzinfo=MSK)
 
+    def test_weekday_on_day_gives_next_week(self):
+        # в саму пятницу dateparser отдаёт следующую (PREFER_DATES_FROM=future) — ожидание то же
+        exp = ExpectedEvent(weekday=4, time="18:00")
+        assert expected_moment(exp, NOW) == datetime(2026, 10, 16, 18, 0, tzinfo=MSK)
+
     def test_no_date_fields_returns_none(self):
         assert expected_moment(ExpectedEvent(title="X"), NOW) is None
 
@@ -67,6 +72,16 @@ class TestSeedMoment:
     def test_day_offset_with_time(self):
         seed = SeedEvent(title="X", day_offset=1, time="15:00")
         assert seed_moment(seed, NOW) == datetime(2026, 10, 10, 15, 0, tzinfo=MSK)
+
+    def test_weekday_next_occurrence(self):
+        # 2026-10-09 — пятница (weekday=4); суббота (5) → 10.10
+        seed = SeedEvent(title="X", weekday=5, time="11:00")
+        assert seed_moment(seed, NOW) == datetime(2026, 10, 10, 11, 0, tzinfo=MSK)
+
+    def test_weekday_on_day_gives_next_week(self):
+        # в саму пятницу dateparser отдаёт следующую — сид должен совпадать с парсером
+        seed = SeedEvent(title="X", weekday=4, time="18:00")
+        assert seed_moment(seed, NOW) == datetime(2026, 10, 16, 18, 0, tzinfo=MSK)
 
     def test_default_is_future(self):
         seed = SeedEvent(title="X")
