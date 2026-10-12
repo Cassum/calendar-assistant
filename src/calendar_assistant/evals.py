@@ -5,6 +5,7 @@ import asyncio
 import json
 import re
 import shutil
+import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -765,6 +766,9 @@ def run_evals_cli(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", default="config.yaml", help="конфиг бота (LLM/роутер)")
     parser.add_argument("--limit", type=int, default=None, help="прогнать только первые N кейсов")
     args = parser.parse_args(argv)
+    # пайп/перенаправление на Windows даёт cp1251 — символы ≥/≤ не должны ронять печать
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="replace")
     setup_logging("WARNING", None)
     try:
         report = asyncio.run(
