@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
+import pytest
 from tzlocal import get_localzone
 
 from calendar_assistant.calendar_tools import CreatedEvent, DeletedEvent, FoundEvent, UpdatedEvent
@@ -20,6 +22,7 @@ from calendar_assistant.graph import (
     TEMPLATE_UPDATE_UNCLEAR,
     build_graph,
 )
+from calendar_assistant.graph.nodes import _keep_time_of_day
 from calendar_assistant.router import (
     NODE_CREATE_EVENT,
     NODE_DELETE_EVENT,
@@ -338,6 +341,45 @@ async def test_update_save_error_template():
     graph = _graph(_route(NODE_UPDATE_EVENT), llm=llm, tools=FakeTools(fail=True))
     result = await graph.ainvoke({"message": "перенести встречу на завтра", "chat_id": 42})
     assert result["reply"] == TEMPLATE_UPDATE_ERROR
+
+
+class TestKeepTimeOfDay:
+    """Ночные семена: раньше часы копировались в UTC и двигали день на ±1."""
+
+    @pytest.fixture(autouse=True)
+    def _moscow(self, monkeypatch):
+        import calendar_assistant.graph.nodes as nodes_mod
+
+        monkeypatch.setattr(nodes_mod, "get_localzone", lambda: ZoneInfo("Europe/Moscow"))
+
+    def test_night_event_keeps_day_and_time(self):
+        moscow = ZoneInfo("Europe/Moscow")
+        previous = datetime(2026, 10, 12, 1, 35, tzinfo=moscow).astimezone(UTC)
+        new_dt = datetime(2026, 10, 13, 23, 35, tzinfo=moscow).astimezone(UTC)
+        kept = _keep_time_of_day(new_dt, previous)
+        assert kept == datetime(2026, 10, 13, 1, 35, tzinfo=moscow).astimezone(UTC)
+
+    def test_night_event_backward_keeps_day(self):
+        moscow = ZoneInfo("Europe/Moscow")
+        previous = datetime(2026, 10, 12, 3, 35, tzinfo=moscow).astimezone(UTC)
+        new_dt = datetime(2026, 10, 14, 0, 0, tzinfo=moscow).astimezone(UTC)
+        kept = _keep_time_of_day(new_dt, previous)
+        assert kept == datetime(2026, 10, 14, 3, 35, tzinfo=moscow).astimezone(UTC)
+
+    def test_daytime_event_kept(self):
+        moscow = ZoneInfo("Europe/Moscow")
+        previous = datetime(2026, 10, 12, 19, 0, tzinfo=moscow).astimezone(UTC)
+        new_dt = datetime(2026, 10, 13, 23, 35, tzinfo=moscow).astimezone(UTC)
+        kept = _keep_time_of_day(new_dt, previous)
+        assert kept == datetime(2026, 10, 13, 19, 0, tzinfo=moscow).astimezone(UTC)
+
+    def test_result_is_aware_utc(self):
+        moscow = ZoneInfo("Europe/Moscow")
+        previous = datetime(2026, 10, 12, 1, 35, tzinfo=moscow).astimezone(UTC)
+        new_dt = datetime(2026, 10, 13, 12, 0, tzinfo=moscow).astimezone(UTC)
+        kept = _keep_time_of_day(new_dt, previous)
+        assert kept.tzinfo is not None
+        assert kept.utcoffset() == timedelta(0)
 
 
 async def test_delete_happy_path():

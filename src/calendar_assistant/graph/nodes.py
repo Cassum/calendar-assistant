@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal, Protocol
 
 from langgraph.graph import END, START, StateGraph
@@ -229,10 +229,22 @@ def _has_explicit_time(message: str) -> bool:
 
 
 def _keep_time_of_day(new_dt: datetime, previous: datetime) -> datetime:
-    """Дата без времени («на завтра») → у события остаётся прежнее время суток."""
-    return new_dt.replace(
-        hour=previous.hour, minute=previous.minute, second=previous.second, microsecond=0
+    """Дата без времени («на завтра») → у события остаётся прежнее время суток.
+
+    Обе даты aware-UTC; часы копируются в локальном кадре: в UTC ночные
+    события (локальный час < сдвига пояса) перепрыгивали через полночь
+    и получали лишний/минус день.
+    """
+    local_tz = get_localzone()
+    new_local = new_dt.astimezone(local_tz)
+    prev_local = previous.astimezone(local_tz)
+    kept = new_local.replace(
+        hour=prev_local.hour,
+        minute=prev_local.minute,
+        second=prev_local.second,
+        microsecond=0,
     )
+    return kept.astimezone(UTC)
 
 
 def build_graph(
