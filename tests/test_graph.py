@@ -16,6 +16,7 @@ from calendar_assistant.graph import (
     TEMPLATE_DELETE_ERROR,
     TEMPLATE_MISSING_DATETIME,
     TEMPLATE_NOT_FOUND,
+    TEMPLATE_NOT_FOUND_READ,
     TEMPLATE_SAVE_ERROR,
     TEMPLATE_UNRECOGNIZED,
     TEMPLATE_UPDATE_ERROR,
@@ -247,7 +248,7 @@ async def test_read_single_event_listed():
 async def test_read_no_candidates_not_found():
     graph = _graph(_route(NODE_READ_EVENTS), tools=FakeTools(found=[]))
     result = await graph.ainvoke({"message": "что у меня в пятницу", "chat_id": 42})
-    assert result["reply"] == TEMPLATE_NOT_FOUND
+    assert result["reply"] == TEMPLATE_NOT_FOUND_READ
 
 
 async def test_read_many_candidates_numbered():

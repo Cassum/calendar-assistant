@@ -17,8 +17,8 @@
 {"id": "read-tomorrow-one", "seed": [{"title": "Встреча с Иваном", "day_offset": 1, "time": "15:00", "offset_minutes": 30}], "message": "Что у меня завтра?", "expect": {"node": "read_events", "reply_contains": "Встреча с Иваном"}}
 {"id": "read-tomorrow-many", "seed": [{"title": "Встреча с Иваном", "day_offset": 1, "time": "15:00"}, {"title": "Планёрка", "day_offset": 1, "time": "16:00"}], "message": "Что у меня завтра?", "expect": {"node": "read_events", "reply_contains": "Что нашёл"}}
 {"id": "read-by-reference", "seed": [{"title": "Приём у стоматолога", "day_offset": 1, "time": "10:00"}], "message": "Что у меня завтра про стоматолога?", "expect": {"node": "read_events", "reply_contains": "стоматолога"}}
-{"id": "read-not-found", "message": "Покажи встречи", "expect": {"node": "read_events", "reply_template": "TEMPLATE_NOT_FOUND"}}
-{"id": "read-empty-tomorrow", "message": "Что у меня завтра?", "expect": {"node": "read_events", "reply_template": "TEMPLATE_NOT_FOUND"}}
+{"id": "read-not-found", "message": "Покажи встречи", "expect": {"node": "read_events", "reply_template": "TEMPLATE_NOT_FOUND_READ"}}
+{"id": "read-empty-tomorrow", "message": "Что у меня завтра?", "expect": {"node": "read_events", "reply_template": "TEMPLATE_NOT_FOUND_READ"}}
 {"id": "update-move-explicit-time", "seed": [{"title": "Встреча с Иваном", "in_minutes": 120}], "message": "Перенести встречу на завтра в 16:00", "expect": {"node": "update_event", "events": [{"title": "Встреча с Иваном", "day_offset": 1, "time": "16:00"}], "reply_contains": "Изменил"}}
 {"id": "update-move-keeps-time", "seed": [{"title": "Встреча с Иваном", "in_minutes": 120}], "message": "Перенести встречу на послезавтра", "expect": {"node": "update_event", "events": [{"title": "Встреча с Иваном", "day_offset": 2}], "reply_contains": "Изменил"}}
 {"id": "update-rename", "seed": [{"title": "Встреча с Иваном", "in_minutes": 120}], "message": "Переименуй встречу в Планёрку", "expect": {"node": "update_event", "events": [{"title": "Планёрка"}], "reply_contains": "Изменил"}}
@@ -57,14 +57,14 @@
 {"id": "read-today-ref", "seed": [{"title": "Приём у стоматолога", "day_offset": 0, "time": "14:00"}], "message": "Что у меня сегодня про стоматолога?", "expect": {"node": "read_events", "reply_contains": "стоматолога"}}
 {"id": "read-abs-date", "seed": [{"title": "Встреча с Иваном", "starts_at": "2026-10-15T10:00:00"}], "message": "Что у меня 15.10.2026?", "expect": {"node": "read_events", "reply_contains": "Встреча с Иваном"}}
 {"id": "read-abs-date-ref", "seed": [{"title": "Приём у стоматолога", "starts_at": "2026-10-15T10:00:00"}], "message": "Что у меня в 15.10.2026 про стоматолога?", "expect": {"node": "read_events", "reply_contains": "стоматолога"}}
-{"id": "read-abs-date-empty", "message": "Что у меня 15.10.2026?", "expect": {"node": "read_events", "reply_template": "TEMPLATE_NOT_FOUND"}}
+{"id": "read-abs-date-empty", "message": "Что у меня 15.10.2026?", "expect": {"node": "read_events", "reply_template": "TEMPLATE_NOT_FOUND_READ"}}
 {"id": "read-weekday-mon", "seed": [{"title": "Встреча с Иваном", "weekday": 0, "time": "10:00"}], "message": "Что в понедельник?", "expect": {"node": "read_events", "reply_contains": "Встреча с Иваном"}}
 {"id": "read-weekday-fri-ref", "seed": [{"title": "Ужин с друзьями", "weekday": 4, "time": "19:00"}], "message": "Покажи что есть в пятницу", "expect": {"node": "read_events", "reply_contains": "Ужин"}}
-{"id": "read-weekday-empty", "message": "Что в понедельник?", "expect": {"node": "read_events", "reply_template": "TEMPLATE_NOT_FOUND"}}
+{"id": "read-weekday-empty", "message": "Что в понедельник?", "expect": {"node": "read_events", "reply_template": "TEMPLATE_NOT_FOUND_READ"}}
 {"id": "read-week-period", "seed": [{"title": "Встреча с Иваном", "day_offset": 1, "time": "15:00"}, {"title": "Планёрка", "day_offset": 2, "time": "10:00"}], "message": "Что у меня на неделе?", "expect": {"node": "read_events", "reply_contains": "Что нашёл"}}
 {"id": "read-day-after", "seed": [{"title": "Планёрка", "day_offset": 2, "time": "10:00"}], "message": "Что у меня послезавтра?", "expect": {"node": "read_events", "reply_contains": "Планёрка"}}
 {"id": "read-tomorrow-evening", "seed": [{"title": "Ужин с друзьями", "day_offset": 1, "time": "19:00"}], "message": "Что у меня завтра вечером?", "expect": {"node": "read_events", "reply_contains": "Ужин"}}
-{"id": "read-saved-empty", "message": "Какие события сохранены?", "expect": {"node": "read_events", "reply_template": "TEMPLATE_NOT_FOUND"}}
+{"id": "read-saved-empty", "message": "Какие события сохранены?", "expect": {"node": "read_events", "reply_template": "TEMPLATE_NOT_FOUND_READ"}}
 {"id": "update-reminder-2h", "seed": [{"title": "Встреча с Иваном", "in_minutes": 240, "offset_minutes": 10}], "message": "Измени напоминание на встрече с Иваном: напомни за 2 часа", "expect": {"node": "update_event", "events": [{"title": "Встреча с Иваном", "offset_minutes": 120}], "reply_contains": "Изменил"}}
 {"id": "update-reminder-halfhour", "seed": [{"title": "Встреча с Иваном", "in_minutes": 300, "offset_minutes": 10}], "message": "Измени встречу с Иваном: напомни за полчаса", "expect": {"node": "update_event", "events": [{"title": "Встреча с Иваном", "offset_minutes": 30}], "reply_contains": "Изменил"}}
 {"id": "update-move-weekday", "seed": [{"title": "Встреча с Иваном", "in_minutes": 240}], "message": "Перенести встречу с Иваном на среду", "expect": {"node": "update_event", "events": [{"title": "Встреча с Иваном", "weekday": 2}], "reply_contains": "Изменил"}}

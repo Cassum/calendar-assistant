@@ -39,6 +39,7 @@ TEMPLATE_SAVE_ERROR = "Не получилось сохранить событи
 TEMPLATE_UPDATE_ERROR = "Не получилось изменить событие. Попробуй ещё раз."
 TEMPLATE_DELETE_ERROR = "Не получилось отменить событие. Попробуй ещё раз."
 TEMPLATE_NOT_FOUND = "Не нашёл такого события."
+TEMPLATE_NOT_FOUND_READ = "Событий не нашёл."
 TEMPLATE_UPDATE_UNCLEAR = f"Не понял, что изменить. Например: «{EXAMPLE_UPDATE}»"
 TEMPLATE_AMBIGUOUS = "Нашёл несколько событий — какое имелось в виду?"
 TEMPLATE_DELETE_CANDIDATES = "Нашёл несколько событий:"
@@ -349,7 +350,7 @@ def build_graph(
         )
         if not found:
             log.info("read_events.not_found", message=message)
-            return {"reply": TEMPLATE_NOT_FOUND}
+            return {"reply": TEMPLATE_NOT_FOUND_READ}
         log.info("read_events.found", count=len(found))
         return {"reply": _list_reply(found)}
 
