@@ -99,3 +99,4 @@
 {"id": "unrec-help", "message": "Ты умеешь считать?", "expect": {"node": "unrecognized", "reply_template": "TEMPLATE_UNRECOGNIZED"}}
 {"id": "unrec-news", "message": "Какие новости?", "expect": {"node": "unrecognized", "reply_template": "TEMPLATE_UNRECOGNIZED"}}
 {"id": "unrec-greeting-morning", "message": "Доброе утро!", "expect": {"node": "unrecognized", "reply_template": "TEMPLATE_UNRECOGNIZED"}}
+{"id": "update-move-no-rename", "seed": [{"title": "Приём у стоматолога", "in_minutes": 240}], "message": "Перенести стоматолога на завтра в 14:00", "expect": {"node": "update_event", "events": [{"title": "Приём у стоматолога", "day_offset": 1, "time": "14:00"}], "reply_contains": "Изменил"}}
