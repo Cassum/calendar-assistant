@@ -23,7 +23,9 @@ SCHEMA = {"name": "smoke_check", "strict": False, "schema": {"type": "object"}}
 async def main() -> int:
     cfg = load_config("config.yaml")
     if not monitoring.setup_langfuse(cfg.langfuse):
-        print("langfuse: ключи не заданы (LANGFUSE_PUBLIC_KEY/SECRET_KEY в .env пустые) — трейсы выключены")
+        print(
+            "langfuse: ключи не заданы (LANGFUSE_PUBLIC_KEY/SECRET_KEY в .env) — трейсы выключены"
+        )
         return 3
 
     llm = LLMClient(cfg.llm)
