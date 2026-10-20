@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
@@ -9,13 +8,9 @@ from tzlocal import get_localzone
 
 from calendar_assistant.db import repo
 from calendar_assistant.db.repo import SessionFactory
+from calendar_assistant.matching import filter_unique_matches, mentions
 
 DEFAULT_TITLE_FALLBACK = "Встреча"
-
-# упоминание сверяем со стемами названия: «встречу»/«встреча» → «встр»
-_TOKEN_RE = re.compile(r"[a-zа-яё0-9]+")
-_MIN_TOKEN_LEN = 3
-_STEM_LEN = 4
 
 
 def _clamp_offset(offset: int | None, starts_at: datetime, now: datetime) -> int | None:
@@ -31,25 +26,6 @@ def _clamp_offset(offset: int | None, starts_at: datetime, now: datetime) -> int
     if starts - timedelta(minutes=offset) <= current:
         return None
     return offset
-
-
-def _stems(text: str) -> set[str]:
-    """Грубые стемы для сверки упоминания с названием: «встречу» → «встреч»."""
-    tokens = _TOKEN_RE.findall(text.lower())
-    return {t[:_STEM_LEN] for t in tokens if len(t) >= _MIN_TOKEN_LEN}
-
-
-def _mentions(title: str, reference: str | None) -> bool:
-    """Есть ли в названии хоть один стем из упоминания пользователя.
-
-    Нет упоминания (None/пусто/одни служебные слова) — подходит любое событие.
-    """
-    if not reference:
-        return True
-    ref = _stems(reference)
-    if not ref:
-        return True
-    return bool(ref & _stems(title))
 
 
 @dataclass(frozen=True)
@@ -191,6 +167,11 @@ class SqliteCalendarTools:
         events = await repo.find_events(
             self._factory, owner_telegram_id=telegram_id, since=since, until=until
         )
+        matched = [e for e in events if mentions(e.title, reference)]
+        # несколько Кандидатов: отсекаем неоднозначные по общим стемам («встреч»)
+        unique = filter_unique_matches([e.title for e in matched], reference)
+        if len(unique) < len(matched):
+            matched = [e for e in matched if e.title in unique]
         return [
             FoundEvent(
                 event_id=e.id,
@@ -202,8 +183,7 @@ class SqliteCalendarTools:
                     else self._default_offset_minutes
                 ),
             )
-            for e in events
-            if _mentions(e.title, reference)
+            for e in matched
         ]
 
     async def update_event(

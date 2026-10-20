@@ -1,0 +1,3 @@
+{"id": "create-rel-3days", "message": "Через 3 дня встреча с менеджером в 11:30", "expect": {"node": "create_event", "events": [{"title": "Встреча с менеджером", "day_offset": 3, "time": "11:30"}], "reply_contains": "Создал"}}
+{"id": "create-rel-halfhour", "message": "Через полчаса кофе", "expect": {"node": "create_event", "events": [{"rel_minutes": 30, "no_offset": true}], "reply_contains": "Создал"}}
+{"id": "create-weekday-wed-notime", "message": "В среду дедлайн", "expect": {"node": "create_event", "events": [{"title": "Дедлайн", "weekday": 2, "no_offset": true}], "reply_contains": "Создал"}}

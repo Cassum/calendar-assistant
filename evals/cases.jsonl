@@ -6,7 +6,6 @@
 {"id": "create-meridian-noon", "message": "Завтра в 14 часов созвон с клиентом", "expect": {"node": "create_event", "events": [{"title": "Созвон с клиентом", "day_offset": 1, "time": "14:00"}], "reply_contains": "Создал"}}
 {"id": "create-rel-30min", "message": "Через 30 минут кофе с коллегой", "expect": {"node": "create_event", "events": [{"rel_minutes": 30, "no_offset": true}], "reply_contains": "Создал"}}
 {"id": "create-rel-2h", "message": "Через 2 часа созвон с Анной", "expect": {"node": "create_event", "events": [{"rel_minutes": 120, "no_offset": true}], "reply_contains": "Создал"}}
-{"id": "create-rel-3days", "message": "Через 3 дня встреча с менеджером в 11:30", "expect": {"node": "create_event", "events": [{"title": "Встреча с менеджером", "day_offset": 3, "time": "11:30"}], "reply_contains": "Создал"}}
 {"id": "create-reminder-10min", "message": "Завтра в 12:00 обед, напомни за 10 минут", "expect": {"node": "create_event", "events": [{"title": "Обед", "day_offset": 1, "time": "12:00", "offset_minutes": 10}], "reply_contains": "Создал"}}
 {"id": "create-reminder-day", "message": "Послезавтра в 12:00 обед с партнером, напомни за день", "expect": {"node": "create_event", "events": [{"day_offset": 2, "time": "12:00", "offset_minutes": 1440}], "reply_contains": "Создал"}}
 {"id": "create-weekday-reminder-hour", "message": "В субботу в 11:00 рыбалка, напомни за час", "expect": {"node": "create_event", "events": [{"weekday": 5, "time": "11:00", "offset_minutes": 60}], "reply_contains": "Создал"}}
@@ -44,11 +43,9 @@
 {"id": "create-evening-meridian", "message": "Завтра в 8 вечера кино", "expect": {"node": "create_event", "events": [{"title": "Кино", "day_offset": 1, "time": "20:00", "no_offset": true}], "reply_contains": "Создал"}}
 {"id": "create-meridian-pm", "message": "Завтра в 9 вечера кино", "expect": {"node": "create_event", "events": [{"title": "Кино", "day_offset": 1, "time": "21:00", "no_offset": true}], "reply_contains": "Создал"}}
 {"id": "create-rel-4h", "message": "Через 4 часа созвон", "expect": {"node": "create_event", "events": [{"rel_minutes": 240, "no_offset": true}], "reply_contains": "Создал"}}
-{"id": "create-rel-halfhour", "message": "Через полчаса кофе", "expect": {"node": "create_event", "events": [{"rel_minutes": 30, "no_offset": true}], "reply_contains": "Создал"}}
 {"id": "create-rel-10min", "message": "Через 10 минут встреча", "expect": {"node": "create_event", "events": [{"rel_minutes": 10, "no_offset": true}], "reply_contains": "Создал"}}
 {"id": "create-rel-week", "message": "Через неделю встреча", "expect": {"node": "create_event", "events": [{"day_offset": 7, "no_offset": true}], "reply_contains": "Создал"}}
 {"id": "create-weekday-mon-time", "message": "В понедельник в 9:00 зарядка", "expect": {"node": "create_event", "events": [{"title": "Зарядка", "weekday": 0, "time": "09:00", "no_offset": true}], "reply_contains": "Создал"}}
-{"id": "create-weekday-wed-notime", "message": "В среду дедлайн", "expect": {"node": "create_event", "events": [{"title": "Дедлайн", "weekday": 2, "no_offset": true}], "reply_contains": "Создал"}}
 {"id": "create-weekday-sun", "message": "В воскресенье в 12:00 разбор багов", "expect": {"node": "create_event", "events": [{"title": "Разбор багов", "weekday": 6, "time": "12:00", "no_offset": true}], "reply_contains": "Создал"}}
 {"id": "create-reminder-napomni", "message": "Напомни завтра в 9:00 позвонить врачу", "expect": {"node": "create_event", "events": [{"title": "Позвонить врачу", "day_offset": 1, "time": "09:00", "no_offset": true}], "reply_contains": "Создал"}}
 {"id": "create-reminder-12h", "message": "Завтра в 12:00 обед, напомни за 12 часов", "expect": {"node": "create_event", "events": [{"title": "Обед", "day_offset": 1, "time": "12:00", "offset_minutes": 720}], "reply_contains": "Создал"}}
@@ -100,3 +97,4 @@
 {"id": "unrec-news", "message": "Какие новости?", "expect": {"node": "unrecognized", "reply_template": "TEMPLATE_UNRECOGNIZED"}}
 {"id": "unrec-greeting-morning", "message": "Доброе утро!", "expect": {"node": "unrecognized", "reply_template": "TEMPLATE_UNRECOGNIZED"}}
 {"id": "update-move-no-rename", "seed": [{"title": "Приём у стоматолога", "in_minutes": 240}], "message": "Перенести стоматолога на завтра в 14:00", "expect": {"node": "update_event", "events": [{"title": "Приём у стоматолога", "day_offset": 1, "time": "14:00"}], "reply_contains": "Изменил"}}
+{"id": "update-reminder-ambiguous-by-name", "seed": [{"title": "Встреча с Андреем", "in_minutes": 300, "offset_minutes": 10}, {"title": "Встреча с Иваном", "in_minutes": 420, "offset_minutes": 10}], "message": "Сдвинь напоминание на встречу с Андреем: за 2 часа", "expect": {"node": "update_event", "events": [{"title": "Встреча с Андреем", "offset_minutes": 120}, {"title": "Встреча с Иваном", "offset_minutes": 10}], "reply_contains": "Изменил"}}

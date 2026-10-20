@@ -8,13 +8,13 @@ from calendar_assistant.calendar_tools import (
     DeletedEvent,
     SqliteCalendarTools,
     _clamp_offset,
-    _mentions,
 )
 from calendar_assistant.db import repo
 from calendar_assistant.db.base import Base
 from calendar_assistant.db.models import STATUS_PENDING, Event, Reminder
 from calendar_assistant.db.repo import SessionFactory
 from calendar_assistant.db.session import create_engine_and_sessions
+from calendar_assistant.matching import mentions
 
 NOW = datetime(2026, 10, 1, 14, 45, tzinfo=UTC)
 STARTS_IN_2H = NOW + timedelta(hours=2)
@@ -107,15 +107,15 @@ class TestCreateEventWithReminderClamp:
 
 class TestMentions:
     def test_morphology_matches_by_stem(self):
-        assert _mentions("Встреча с Иваном", "встречу с Иваном")
+        assert mentions("Встреча с Иваном", "встречу с Иваном")
 
     def test_foreign_reference_no_match(self):
-        assert not _mentions("Встреча с Иваном", "приём у стоматолога")
+        assert not mentions("Встреча с Иваном", "приём у стоматолога")
 
     def test_empty_reference_matches_anything(self):
-        assert _mentions("Встреча", None)
-        assert _mentions("Встреча", "")
-        assert _mentions("Встреча", "с")  # только служебные слова — не фильтр
+        assert mentions("Встреча", None)
+        assert mentions("Встреча", "")
+        assert mentions("Встреча", "с")  # только служебные слова — не фильтр
 
 
 async def _seed_event(
@@ -158,6 +158,18 @@ class TestFindEvents:
             telegram_id=777, reference="встречу с Иваном", now=NOW
         )
         assert [f.title for f in found] == ["Встреча с Иваном"]
+        await engine.dispose()
+
+    async def test_reference_resolves_ambiguous_by_name(self, tmp_path):
+        """«встречу с Андреем» среди одноимённых: различает стем «андре», не «встреч»."""
+        engine, factory = await _db(tmp_path)
+        await _seed_event(factory, title="Встреча с Андреем", starts_at=DAY1)
+        await _seed_event(factory, title="Встреча с Иваном", starts_at=DAY2)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        found = await tools.find_events(
+            telegram_id=777, reference="встречу с Андреем", now=NOW
+        )
+        assert [f.title for f in found] == ["Встреча с Андреем"]
         await engine.dispose()
 
     async def test_reference_miss_returns_empty(self, tmp_path):
