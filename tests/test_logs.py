@@ -43,3 +43,39 @@ class TestSetupLogging:
         get_logger("test.once").info("single.event")
         events = [e for e in _lines(log_file) if e.get("event") == "single.event"]
         assert len(events) == 1
+
+
+class TestSchedulerChatter:
+    """Шум планировщика («Job … executed successfully») — в дебаг, в вывод не идёт."""
+
+    def test_scheduler_chatter_not_in_file(self, tmp_path):
+        log_file = tmp_path / "bot.log"
+        setup_logging("INFO", log_file)
+        logging.getLogger("apscheduler.executors.default").info('Job "_tick" executed successfully')
+        get_logger("test.sent").info("reminders.sent", reminder_id=7)
+        events = _lines(log_file)
+        assert [e for e in events if e.get("event") == "reminders.sent"]
+        assert not [e for e in events if "executed successfully" in str(e.get("event", ""))]
+
+    def test_scheduler_chatter_not_in_stdout(self, tmp_path, capsys):
+        log_file = tmp_path / "bot.log"
+        setup_logging("INFO", log_file)
+        logging.getLogger("apscheduler.executors.default").info('Job "_tick" executed successfully')
+        assert "executed successfully" not in capsys.readouterr().out
+
+    def test_debug_visible_in_stdout_but_not_in_file(self, tmp_path, capsys):
+        """При log_level: DEBUG дебаг виден в stdout, в файл не пишется."""
+        log_file = tmp_path / "bot.log"
+        setup_logging("DEBUG", log_file)
+        get_logger("test.debug").debug("debug.event")
+        assert "debug.event" in capsys.readouterr().out
+        assert not [e for e in _lines(log_file) if e.get("event") == "debug.event"]
+
+    def test_file_keeps_info_and_above_only(self, tmp_path):
+        log_file = tmp_path / "bot.log"
+        setup_logging("DEBUG", log_file)
+        get_logger("test.debug").debug("debug.event")
+        get_logger("test.info").info("info.event")
+        events = [e.get("event") for e in _lines(log_file)]
+        assert "info.event" in events
+        assert "debug.event" not in events

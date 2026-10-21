@@ -23,3 +23,4 @@ calendar.db-shm
 
 # Локальные логи запуска
 *.log
+*.log.bak
