@@ -24,11 +24,25 @@ _CLOCK_ANY_RE = re.compile(r"\b(\d{1,2}):(\d{2})\b")
 _CLOCK_RE = re.compile(r"(?<!раз\s)\bв\s+(\d{1,2})\s*час(?:ов|а)?\b", re.IGNORECASE)
 # «в 10 утра» / «в 9 вечера» — час в HH:00, вечер/ночь со сдвигом на 12
 _MERIDIAN_RE = re.compile(r"(?<!раз\s)\bв\s+(\d{1,2})\s*(утра|дня|вечера|ночи)\b", re.IGNORECASE)
+# «в 11» — час без минут и без «часов»: в «ежедневно в 11» это единственный
+# признак времени, а dateparser такие фразы не разбирает. «в 22.10» — дата,
+# а не 22:00; «в 3 с половиной» — точное время, его разбирает LLM;
+# «в 2 недели» («раз в 2 недели») — частота серии, а не 02:00
+_BARE_HOUR_RE = re.compile(
+    r"(?<!раз\s)\bв\s+(\d{1,2})\b"
+    r"(?!\s*[:.]\d)"
+    r"(?!\s*(?:половин|четверт))"
+    r"(?!\s+с\b)"
+    r"(?!\s*(?:недел\w*|дн\w*|час\w*|минут\w*|месяц\w*|год\w*))",
+    re.IGNORECASE,
+)
 
-# «каждый день» / «ежедневно» — ритм, а не дата: dateparser такую фразу не понимает
-# вовсе (и время рядом теряет), поэтому якорь собираем сами
+# «каждый день» / «ежедневно» / «каждое утро» — ритм, а не дата: dateparser
+# такую фразу не понимает вовсе (и время рядом теряет), поэтому якорь
+# собираем сами
 _DAILY_RE = re.compile(
-    r"\bежедневно\b|\bкаждый\s+(?:рабочий\s+|будний\s+)?день\b",
+    r"\bежедневно\b|\bкаждый\s+(?:рабочий\s+|будний\s+)?день\b"
+    r"|\bкаждое\s+утро(?:м)?\b|\bкаждый\s+вечер(?:ом)?\b",
     re.IGNORECASE,
 )
 
@@ -247,9 +261,12 @@ def _absolute_datetime(text: str) -> tuple[datetime, str] | None:
 def _clock_in(text: str) -> tuple[int, int] | None:
     """Часы и минуты из реплики — как «13:00»."""
     m = _CLOCK_ANY_RE.search(text)
-    if m is None:
-        return None
-    return int(m.group(1)), int(m.group(2))
+    if m is not None:
+        return int(m.group(1)), int(m.group(2))
+    h = _BARE_HOUR_RE.search(text)
+    if h is not None:
+        return int(h.group(1)), 0
+    return None
 
 
 def _weekday_anchor(base: datetime, weekday: int, hour: int, minute: int) -> datetime:
@@ -345,6 +362,14 @@ def parse_date_parts(text: str, now: datetime | None = None) -> DateParts:
         chosen = (mtext.strip(), mdt)
         break
     if chosen is None:
+        clock = _clock_in(normalized)
+        if clock is not None:
+            # «таблетки в 11» — день не назван, время есть
+            return DateParts(
+                clock=time(clock[0], clock[1]),
+                has_time=True,
+                kind=KIND_TIME,
+            )
         return DateParts(kind=KIND_NONE)
     mtext, mdt = chosen
     kind = _classify_phrase(mtext)
@@ -352,10 +377,11 @@ def parse_date_parts(text: str, now: datetime | None = None) -> DateParts:
     local = mdt.replace(tzinfo=get_localzone()) if mdt.tzinfo is None else mdt
     if kind == KIND_TIME:
         # день не разобрался (или фраза — обрывок вроде «10 в 15:00»):
-        # время знаем, день — нет
+        # время знаем, день — нет. Времени нет — не выдаём за время
+        # текущий момент: время уточнит LLM
         return DateParts(
-            clock=time(clock[0], clock[1]) if clock else local.time(),
-            has_time=True,
+            clock=time(clock[0], clock[1]) if clock else None,
+            has_time=clock is not None,
             phrase=mtext,
             kind=KIND_TIME,
         )

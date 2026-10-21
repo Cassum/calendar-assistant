@@ -8,6 +8,7 @@ from calendar_assistant.dates import (
     duration_minutes,
     explicit_offset_minutes,
     extract_event_datetime,
+    parse_date_parts,
     parse_event_datetime,
     sanitize_offset,
 )
@@ -132,8 +133,9 @@ def test_absolute_date_single_digit_day():
 
 
 def test_invalid_absolute_date_falls_back():
-    # 31.02.2026 не существует — уходим в общий разбор dateparser
-    assert extract_event_datetime("встреча 31.02.2026", now=BASE) is not None
+    # 31.02.2026 не существует — уходим в общий разбор dateparser:
+    # ни дня, ни времени там нет, значит время не выдумываем (его уточнит LLM)
+    assert extract_event_datetime("встреча 31.02.2026", now=BASE) is None
 
 
 def test_absolute_date_in_past_is_not_shifted():
@@ -262,4 +264,49 @@ def test_explicit_offset_absent_when_phrase_is_not_a_shift():
     assert explicit_offset_minutes("Через 30 минут кофе с коллегой") is None
     assert explicit_offset_minutes("встреча завтра в 15:00") is None
     assert explicit_offset_minutes("встреча за 3 человека в 15:00") is None
+
+
+def test_bare_hour_is_a_time():
+    # «таблетки в 11» — час без минут: время названо, день нет
+    got = extract_event_datetime("таблетки в 11", now=datetime(2026, 9, 30, 9, 0))
+    assert got == _expect(datetime(2026, 9, 30, 11, 0))
+
+
+def test_daily_rhythm_with_bare_hour():
+    got = extract_event_datetime(
+        "таблетки ежедневно в 11", now=datetime(2026, 9, 30, 9, 0)
+    )
+    assert got == _expect(datetime(2026, 9, 30, 11, 0))
+
+
+def test_every_morning_rhythm_with_bare_hour():
+    got = extract_event_datetime(
+        "каждое утро в 9 тренировка", now=datetime(2026, 9, 30, 7, 0)
+    )
+    assert got == _expect(datetime(2026, 9, 30, 9, 0))
+
+
+def test_every_morning_rhythm_next_day_when_time_passed():
+    got = extract_event_datetime(
+        "каждое утро в 9 тренировка", now=datetime(2026, 9, 30, 10, 0)
+    )
+    assert got == _expect(datetime(2026, 10, 1, 9, 0))
+
+
+def test_raz_v_period_is_not_a_bare_hour():
+    # регресс: «раз в 2 недели» — частота серии, а не 02:00
+    got = extract_event_datetime("раз в 2 недели стендап", now=BASE)
+    assert got == _expect(datetime(2026, 10, 14, 12, 0))
+
+
+def test_absolute_day_in_date_is_not_a_bare_hour():
+    parts = parse_date_parts("встреча в 22.10")
+    assert parts.clock is None
+
+
+def test_half_past_is_not_a_bare_hour():
+    # «в 3 с половиной» — точное время читает LLM, код не угадывает
+    parts = parse_date_parts("встреча в 3 с половиной")
+    assert parts.clock is None
+    assert parts.has_time is False
 

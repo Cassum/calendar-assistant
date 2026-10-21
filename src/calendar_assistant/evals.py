@@ -320,7 +320,10 @@ def _datetime_matches(exp: ExpectedEvent, actual_utc: datetime, now_local: datet
     actual = actual_utc.astimezone(now_local.tzinfo)
     want = expected_moment(exp, now_local)
     if want is None:
-        return True
+        if exp.time is None:
+            return True
+        # назван только час — сверяем время суток, день не задан
+        return (actual.hour, actual.minute) == _parse_hhmm(exp.time)
     if exp.rel_minutes is not None:
         return abs((actual - want).total_seconds()) <= REL_MINUTES_TOLERANCE * 60
     if exp.time is None:

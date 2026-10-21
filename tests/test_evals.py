@@ -117,6 +117,39 @@ class TestEvaluateCase:
         assert not ev.critical
         assert ev.node_ok is True
 
+    def test_time_only_expectation_checks_hour(self):
+        # назван только час, день не задан — сверяем время суток
+        expected = ExpectedEvent(title="Коты", time="11:30", no_offset=True)
+        case = _case(Expect(node="create_event", events=[expected]))
+        ev = evaluate_case(
+            case,
+            node_actual="create_event",
+            reply="Создал",
+            actual_events=[
+                _actual(title="Коты", starts_local=datetime(2026, 10, 10, 11, 30, tzinfo=MSK))
+            ],
+            default_offset=0,
+            now_local=NOW,
+            duration_ms=1.0,
+        )
+        assert ev.ok and ev.datetime_ok
+
+    def test_time_only_expectation_catches_wrong_hour(self):
+        expected = ExpectedEvent(title="Коты", time="11:30")
+        case = _case(Expect(node="create_event", events=[expected]))
+        ev = evaluate_case(
+            case,
+            node_actual="create_event",
+            reply="Создал",
+            actual_events=[
+                _actual(title="Коты", starts_local=datetime(2026, 10, 10, 12, 30, tzinfo=MSK))
+            ],
+            default_offset=0,
+            now_local=NOW,
+            duration_ms=1.0,
+        )
+        assert ev.critical and not ev.datetime_ok
+
     def test_wrong_day_is_critical(self):
         expected = ExpectedEvent(day_offset=1, time="15:00")
         case = _case(Expect(node="create_event", events=[expected]))
