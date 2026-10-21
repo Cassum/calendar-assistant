@@ -4,7 +4,9 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
+from tzlocal import get_localzone
 
+from calendar_assistant.dates import extract_event_datetime
 from calendar_assistant.series import HORIZON, expand_series, first_occurrence, parse_recurrence
 
 MOSCOW = ZoneInfo("Europe/Moscow")
@@ -208,3 +210,30 @@ class TestFirstOccurrence:
     def test_weekend_anchor_kept_for_weekly(self):
         anchor = _utc(datetime(2026, 10, 3, 12, 0), MOSCOW)  # суббота
         assert first_occurrence(anchor, "weekly", 1, tz=MOSCOW) == anchor
+
+
+class TestAnchorFromPhrase:
+    """Якорь Серии берётся из даты реплики: день недели тянется в ритм."""
+
+    def test_plural_weekday_phrase_slices_on_that_weekday(self):
+        # регресс: «по понедельникам» не читался как понедельник — серия ехала по четвергам
+        anchor = extract_event_datetime(
+            "по понедельникам в 13:00", now=datetime(2026, 10, 21, 12, 0)
+        )
+        assert anchor is not None
+        local = anchor.astimezone(get_localzone())
+        assert local.weekday() == 0
+        assert (local.hour, local.minute) == (13, 0)
+        occurrences = expand_series(
+            anchor, "weekly", 1, until=anchor + HORIZON, tz=get_localzone()
+        )
+        assert {w.astimezone(get_localzone()).weekday() for w in occurrences} == {0}
+
+    def test_daily_phrase_anchors_daily_series(self):
+        anchor = extract_event_datetime(
+            "каждый день в 8:00", now=datetime(2026, 10, 21, 12, 0)
+        )
+        assert anchor is not None
+        local = anchor.astimezone(get_localzone())
+        assert (local.hour, local.minute) == (8, 0)
+        assert first_occurrence(anchor, "daily", 1, tz=get_localzone()) == anchor

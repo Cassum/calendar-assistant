@@ -14,7 +14,10 @@ from calendar_assistant.calendar_tools import (
     UpdatedEvent,
     UpdatedSeries,
 )
-from calendar_assistant.dates import extract_event_datetime
+from calendar_assistant.dates import (
+    ParsedDateTime,
+    extract_event_datetime,
+)
 from calendar_assistant.graph import (
     TEMPLATE_AMBIGUOUS,
     TEMPLATE_DELETE_CANDIDATES,
@@ -341,7 +344,11 @@ async def test_weekend_anchor_shows_first_occurrence(monkeypatch):
     import calendar_assistant.graph.nodes as nodes_module
 
     saturday = datetime(2026, 10, 3, 12, 0, tzinfo=UTC)
-    monkeypatch.setattr(nodes_module, "extract_event_datetime", lambda message: saturday)
+    monkeypatch.setattr(
+        nodes_module,
+        "parse_event_datetime",
+        lambda message: ParsedDateTime(saturday, True),
+    )
     tools = FakeTools()
     graph = _graph(
         _route(NODE_CREATE_EVENT),
@@ -461,7 +468,11 @@ async def test_update_moves_event_and_keeps_time_without_explicit_time(monkeypat
     import calendar_assistant.graph.nodes as nodes_module
 
     tomorrow = datetime(2026, 10, 26, 12, 0, tzinfo=UTC)
-    monkeypatch.setattr(nodes_module, "extract_event_datetime", lambda message: tomorrow)
+    monkeypatch.setattr(
+        nodes_module,
+        "parse_event_datetime",
+        lambda message: ParsedDateTime(tomorrow, True),
+    )
     llm = FakeLlm(fields=UPDATE_FIELDS)
     tools = FakeTools()
     graph = _graph(_route(NODE_UPDATE_EVENT), llm=llm, tools=tools)
@@ -565,6 +576,18 @@ class TestUpdateSeries:
         assert len(tools.series_update_calls) == 1
         assert tools.series_update_calls[0]["series_id"] == SERIES_WEEKLY.series_id
         assert result["reply"].startswith("Изменил серию:")
+
+    async def test_time_only_edit_keeps_weekday(self):
+        """«измени время на 14:30» без дня — Серия сохраняет свой день недели."""
+        llm = FakeLlm(fields=UPDATE_FIELDS)
+        tools = FakeTools(found=FOUND_SERIES[:2])
+        graph = _graph(_route(NODE_UPDATE_EVENT), llm=llm, tools=tools)
+        result = await graph.ainvoke({"message": "измени время на 14:30", "chat_id": 42})
+        call = tools.series_update_calls[0]
+        moved = call["starts_at"].astimezone(get_localzone())
+        assert moved.weekday() == 0  # понедельник — как у Серии, а не как у «завтра»
+        assert (moved.hour, moved.minute) == (14, 30)
+        assert "каждый понедельник в 14:30" in result["reply"]
 
     async def test_title_only_edit_keeps_dates(self):
         llm = FakeLlm(fields={"reference": "стендап", "new_title": "Дейли",

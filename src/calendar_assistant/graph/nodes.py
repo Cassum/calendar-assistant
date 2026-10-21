@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal, Protocol
 
 from langgraph.graph import END, START, StateGraph
@@ -17,7 +17,7 @@ from calendar_assistant.calendar_tools import (
     UpdatedEvent,
     UpdatedSeries,
 )
-from calendar_assistant.dates import extract_event_datetime
+from calendar_assistant.dates import parse_event_datetime
 from calendar_assistant.db.models import FREQ_WEEKDAYS, FREQ_WEEKLY
 from calendar_assistant.graph.state import GraphState
 from calendar_assistant.logs import get_logger
@@ -397,6 +397,21 @@ def _keep_time_of_day(new_dt: datetime, previous: datetime) -> datetime:
     return kept.astimezone(UTC)
 
 
+def _keep_weekday(new_dt: datetime, previous: datetime) -> datetime:
+    """День недели не назван → оставляем прежний (день Серии), время — из new_dt.
+
+    Обе даты aware-UTC; день недели считаем в локальном кадре: сдвиг идёт
+    календарными днями, поэтому ритм Серии (понедельник — понедельник)
+    не поедет на день разбора реплики.
+    """
+    local_tz = get_localzone()
+    new_local = new_dt.astimezone(local_tz)
+    prev_local = previous.astimezone(local_tz)
+    days_ahead = (prev_local.weekday() - new_local.weekday()) % 7
+    kept = new_local + timedelta(days=days_ahead)
+    return kept.astimezone(UTC)
+
+
 @dataclass(frozen=True)
 class PendingDelete:
     """Кандидаты Отмены, ждущие Подтверждения: списком Событий и Сериями под гашение."""
@@ -458,7 +473,7 @@ def build_graph(
 
     async def create_event_node(state: GraphState) -> GraphState:
         message = state["message"]
-        starts_at = extract_event_datetime(message)
+        starts_at = parse_event_datetime(message).dt
         if starts_at is None:
             log.info("create_event.missing_datetime", message=message)
             return {"reply": TEMPLATE_MISSING_DATETIME}
@@ -501,7 +516,7 @@ def build_graph(
 
     async def read_events_node(state: GraphState) -> GraphState:
         message = state["message"]
-        day = extract_event_datetime(message)
+        day = parse_event_datetime(message).dt
         fields = await _extract_fields(
             llm, message, system=REFERENCE_SYSTEM, schema=REFERENCE_SCHEMA,
             node="read_events",
@@ -526,7 +541,8 @@ def build_graph(
         )
         new_title = fields.get("new_title") or None
         offset = fields.get("reminder_offset_minutes")
-        new_dt = extract_event_datetime(message)
+        parsed = parse_event_datetime(message)
+        new_dt = parsed.dt
         found = await tools.find_events(
             telegram_id=state["chat_id"], day=None, reference=_reference(fields)
         )
@@ -548,6 +564,9 @@ def build_graph(
         if new_dt is not None and not _has_explicit_time(message):
             new_dt = _keep_time_of_day(new_dt, event.starts_at)
         if whole_series:
+            if new_dt is not None and not parsed.has_date:
+                # день не назван — Серия сохраняет свой день недели, меняется время
+                new_dt = _keep_weekday(new_dt, event.starts_at)
             try:
                 updated = await tools.update_series(
                     telegram_id=state["chat_id"],
@@ -595,7 +614,7 @@ def build_graph(
             return {"reply": TEMPLATE_DELETE_DECLINED}
         if verdict == "yes":
             return await _delete_pending(chat_id)
-        day = extract_event_datetime(message)
+        day = parse_event_datetime(message).dt
         fields = await _extract_fields(
             llm, message, system=REFERENCE_SYSTEM, schema=REFERENCE_SCHEMA,
             node="delete_event",

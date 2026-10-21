@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 from tzlocal import get_localzone
 
-from calendar_assistant.dates import extract_event_datetime
+from calendar_assistant.dates import extract_event_datetime, parse_event_datetime
 
 LOCAL = get_localzone()
 BASE = datetime(2026, 9, 30, 12, 0)  # среда
@@ -147,3 +147,77 @@ def test_raz_v_hours_not_mangled_to_clock():
     # регресс: «раз в 2 часа» часовой regex переписывал в «раз в 02:00»
     got = extract_event_datetime("тренировка раз в 2 часа в 19:00", now=BASE)
     assert got == _expect(datetime(2026, 9, 30, 19, 0))
+
+
+def test_every_day_phrase_with_time():
+    # регресс: «каждый день» dateparser не понимал — дата не извлекалась вовсе
+    got = extract_event_datetime("каждый день в 8:00", now=BASE)
+    assert got == _expect(datetime(2026, 10, 1, 8, 0))
+
+
+def test_every_day_phrase_time_later_today():
+    got = extract_event_datetime("каждый день в 18:00", now=BASE)
+    assert got == _expect(datetime(2026, 9, 30, 18, 0))
+
+
+def test_daily_word_every_day():
+    got = extract_event_datetime("ежедневно в 8:00", now=BASE)
+    assert got == _expect(datetime(2026, 10, 1, 8, 0))
+
+
+def test_every_day_without_time_is_none():
+    # ритм назван, время — нет: пусть спрашивает бота
+    assert extract_event_datetime("каждый день", now=BASE) is None
+
+
+def test_plural_weekday_anchors_on_that_weekday():
+    # регресс: «по понедельникам» dateparser читал как «сегодня» — якорь ехал не туда
+    got = extract_event_datetime("по понедельникам в 13:00", now=BASE)
+    assert got == _expect(datetime(2026, 10, 5, 13, 0))
+
+
+def test_plural_weekday_today_when_time_ahead():
+    got = extract_event_datetime("по средам в 18:00", now=BASE)
+    assert got == _expect(datetime(2026, 9, 30, 18, 0))
+
+
+def test_plural_weekday_next_week_when_time_passed():
+    got = extract_event_datetime("по средам в 9:00", now=BASE)
+    assert got == _expect(datetime(2026, 10, 7, 9, 0))
+
+
+def test_plural_weekday_without_time_is_midnight():
+    got = extract_event_datetime("по пятницам", now=BASE)
+    assert got == _expect(datetime(2026, 10, 2, 0, 0))
+
+
+def test_plural_weekday_every_nominative():
+    got = extract_event_datetime("каждые понедельники в 13:00", now=BASE)
+    assert got == _expect(datetime(2026, 10, 5, 13, 0))
+
+
+def test_singular_weekday_unchanged():
+    got = extract_event_datetime("каждый понедельник в 13:00", now=BASE)
+    assert got == _expect(datetime(2026, 10, 5, 13, 0))
+
+
+def test_time_only_has_no_date():
+    parsed = parse_event_datetime("измени время на 14:30", now=BASE)
+    assert parsed.has_date is False
+    assert parsed.dt == _expect(datetime(2026, 9, 30, 14, 30))
+
+
+def test_named_date_has_date():
+    parsed = parse_event_datetime("перенеси на пятницу", now=BASE)
+    assert parsed.has_date is True
+
+
+def test_named_date_with_time_has_date():
+    parsed = parse_event_datetime("перенеси на пятницу в 14:30", now=BASE)
+    assert parsed.has_date is True
+
+
+def test_plural_weekday_has_date():
+    parsed = parse_event_datetime("по понедельникам в 13:00", now=BASE)
+    assert parsed.has_date is True
+
