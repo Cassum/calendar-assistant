@@ -210,7 +210,11 @@ class Llm(Protocol):
 
 
 def _fmt_local(dt: datetime) -> str:
-    return dt.astimezone(get_localzone()).strftime("%d.%m.%Y %H:%M")
+    """Дата и время по-русски: «22.10 23:58»; год — только если он не текущий."""
+    local = dt.astimezone(get_localzone())
+    if local.year == datetime.now(get_localzone()).year:
+        return local.strftime("%d.%m %H:%M")
+    return local.strftime("%d.%m.%Y %H:%M")
 
 
 async def _extract_fields(
@@ -764,7 +768,7 @@ def build_graph(
         title = state["title"]
         starts_local = _fmt_local(state["starts_at"])
         fire_local = _fmt_local(state["fire_at"])
-        reply = f"Создал: «{title}» — {starts_local}."
+        reply = f"Записал: «{title}» — {starts_local}."
         if offset:
             reply += f" Напомню за {_minutes(offset)} ({fire_local})."
         return {

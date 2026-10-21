@@ -33,7 +33,12 @@ from calendar_assistant.graph import (
     TEMPLATE_UPDATE_UNCLEAR,
     build_graph,
 )
-from calendar_assistant.graph.nodes import _keep_time_of_day, _reference, _series_pattern
+from calendar_assistant.graph.nodes import (
+    _fmt_local,
+    _keep_time_of_day,
+    _reference,
+    _series_pattern,
+)
 from calendar_assistant.router import (
     NODE_CREATE_EVENT,
     NODE_DELETE_EVENT,
@@ -248,7 +253,7 @@ def _graph(route, llm=None, tools=None, threshold=0.5, router=None, date_parser=
 async def test_happy_path_creates_event_and_template_reply():
     graph = _graph(_route(NODE_CREATE_EVENT))
     result = await graph.ainvoke({"message": EXAMPLE, "chat_id": 42})
-    assert result["reply"].startswith("Создал: «Встреча с Иваном» —")
+    assert result["reply"].startswith("Записал: «Встреча с Иваном» —")
     assert "Напомню за 30 минут" in result["reply"]
     assert result["title"] == "Встреча с Иваном"
     assert result["event_id"] == 1
@@ -293,17 +298,17 @@ async def test_extract_llm_error_still_creates_event():
     result = await graph.ainvoke({"message": EXAMPLE, "chat_id": 1})
     assert result["title"] == "Встреча"  # fallback из кода
     assert result["event_id"] == 1
-    assert result["reply"].startswith("Создал: «Встреча»")
+    assert result["reply"].startswith("Записал: «Встреча»")
 
 
 async def test_respond_is_template_without_llm_call():
     """respond не зовёт LLM: у FakeLlm нет complete_text — вызов упал бы с AttributeError."""
     graph = _graph(_route(NODE_CREATE_EVENT))
     result = await graph.ainvoke({"message": EXAMPLE, "chat_id": 1})
-    starts_local = result["starts_at"].astimezone(get_localzone()).strftime("%d.%m.%Y %H:%M")
-    fire_local = result["fire_at"].astimezone(get_localzone()).strftime("%d.%m.%Y %H:%M")
+    starts_local = _fmt_local(result["starts_at"])
+    fire_local = _fmt_local(result["fire_at"])
     assert result["reply"] == (
-        f"Создал: «Встреча с Иваном» — {starts_local}. "
+        f"Записал: «Встреча с Иваном» — {starts_local}. "
         f"Напомню за 30 минут ({fire_local})."
     )
 
@@ -364,8 +369,8 @@ async def test_weekend_anchor_shows_first_occurrence():
     passed = tools.calls[0]["starts_at"]
     assert passed.astimezone(get_localzone()).weekday() == 0
     assert result["starts_at"] == passed
-    assert result["reply"].startswith("Создал: «Стендап» — 05.10.2026")
-    assert "03.10.2026" not in result["reply"]
+    assert result["reply"].startswith("Записал: «Стендап» — 05.10")
+    assert "03.10" not in result["reply"]
 
 
 async def test_read_single_event_listed():
@@ -410,8 +415,8 @@ async def test_read_with_day_keeps_occurrences_separate():
     result = await graph.ainvoke({"message": "покажи 05.10.2026", "chat_id": 42})
     assert "каждый понедельник" not in result["reply"]
     assert result["reply"].count("\n") == 3
-    assert "05.10.2026" in result["reply"]
-    assert "12.10.2026" in result["reply"]
+    assert "05.10" in result["reply"]
+    assert "12.10" in result["reply"]
 
 
 class TestSeriesPattern:
@@ -684,7 +689,7 @@ class TestUpdateSeries:
         assert result["reply"].startswith(TEMPLATE_AMBIGUOUS)
         # серия свёрнута в одну строку, обычное событие — второй
         assert "1) «Стендап» — каждый понедельник" in result["reply"]
-        assert "2) «Встреча с Иваном» — 05.10.2026 15:00" in result["reply"]
+        assert "2) «Встреча с Иваном» — 05.10 15:00" in result["reply"]
         assert tools.update_calls == [] and tools.series_update_calls == []
 
     async def test_nothing_to_change_template(self):
@@ -749,7 +754,7 @@ async def test_delete_happy_path():
     tools = FakeTools()
     graph = _graph(_route(NODE_DELETE_EVENT), tools=tools)
     result = await graph.ainvoke({"message": "отмени встречу", "chat_id": 42})
-    local = FOUND_ONE.starts_at.astimezone(get_localzone()).strftime("%d.%m.%Y %H:%M")
+    local = _fmt_local(FOUND_ONE.starts_at)
     assert result["reply"] == f"Отменил: «Встреча с Иваном» — {local}."
     assert tools.delete_calls == [{"telegram_id": 42, "event_id": FOUND_ONE.event_id}]
 

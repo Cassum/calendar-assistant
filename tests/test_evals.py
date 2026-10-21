@@ -101,13 +101,13 @@ class TestEvaluateCase:
             Expect(
                 node="create_event",
                 events=[expected],
-                reply_contains="Создал",
+                reply_contains="Записал",
             )
         )
         ev = evaluate_case(
             case,
             node_actual="create_event",
-            reply="Создал: «Встреча с Иваном» — 10.10.2026 15:00.",
+            reply="Записал: «Встреча с Иваном» — 10.10.2026 15:00.",
             actual_events=[_actual(offset=0)],
             default_offset=0,
             now_local=NOW,
@@ -124,7 +124,7 @@ class TestEvaluateCase:
         ev = evaluate_case(
             case,
             node_actual="create_event",
-            reply="Создал",
+            reply="Записал",
             actual_events=[
                 _actual(title="Коты", starts_local=datetime(2026, 10, 10, 11, 30, tzinfo=MSK))
             ],
@@ -140,7 +140,7 @@ class TestEvaluateCase:
         ev = evaluate_case(
             case,
             node_actual="create_event",
-            reply="Создал",
+            reply="Записал",
             actual_events=[
                 _actual(title="Коты", starts_local=datetime(2026, 10, 10, 12, 30, tzinfo=MSK))
             ],
@@ -156,7 +156,7 @@ class TestEvaluateCase:
         ev = evaluate_case(
             case,
             node_actual="create_event",
-            reply="Создал",
+            reply="Записал",
             actual_events=[_actual(starts_local=datetime(2026, 10, 11, 15, 0, tzinfo=MSK))],
             default_offset=0,
             now_local=NOW,
@@ -175,7 +175,7 @@ class TestEvaluateCase:
         ev = evaluate_case(
             case,
             node_actual="create_event",
-            reply="Создал",
+            reply="Записал",
             actual_events=[_actual()],  # дата верная, заголовок другой
             default_offset=0,
             now_local=NOW,
@@ -189,7 +189,7 @@ class TestEvaluateCase:
         ev = evaluate_case(
             case,
             node_actual="create_event",
-            reply="Создал",
+            reply="Записал",
             actual_events=[_actual(offset=10)],
             default_offset=0,
             now_local=NOW,
@@ -204,7 +204,7 @@ class TestEvaluateCase:
         ev = evaluate_case(
             case,
             node_actual="create_event",
-            reply="Создал",
+            reply="Записал",
             actual_events=[actual],
             default_offset=0,
             now_local=NOW,
