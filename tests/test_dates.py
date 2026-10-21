@@ -4,7 +4,13 @@ from datetime import UTC, datetime, timedelta
 
 from tzlocal import get_localzone
 
-from calendar_assistant.dates import extract_event_datetime, parse_event_datetime
+from calendar_assistant.dates import (
+    duration_minutes,
+    explicit_offset_minutes,
+    extract_event_datetime,
+    parse_event_datetime,
+    sanitize_offset,
+)
 
 LOCAL = get_localzone()
 BASE = datetime(2026, 9, 30, 12, 0)  # среда
@@ -220,4 +226,40 @@ def test_named_date_with_time_has_date():
 def test_plural_weekday_has_date():
     parsed = parse_event_datetime("по понедельникам в 13:00", now=BASE)
     assert parsed.has_date is True
+
+
+def test_duration_minutes_reads_through_phrase():
+    assert duration_minutes("Через 30 минут кофе с коллегой") == 30
+    assert duration_minutes("через 2 часа") == 120
+    assert duration_minutes("через 3 дня") == 4320
+    assert duration_minutes("кофе с коллегой") is None
+
+
+def test_offset_equal_to_duration_is_not_a_reminder_shift():
+    assert sanitize_offset("Через 30 минут кофе с коллегой", 30) is None
+    assert sanitize_offset("через 2 часа встреча", 120) is None
+
+
+def test_explicit_reminder_shift_survives_duration_phrase():
+    assert sanitize_offset("через 30 минут кофе, напомни за 30 минут", 30) == 30
+    assert sanitize_offset("через 30 минут кофе, напомни за 10 минут", 10) == 10
+
+
+def test_offset_without_duration_phrase_kept():
+    assert sanitize_offset("завтра в 15:00 напомни за полчаса", 30) == 30
+    assert sanitize_offset("завтра в 15:00", None) is None
+
+
+def test_explicit_offset_parsed_by_code():
+    assert explicit_offset_minutes("Завтра в 12:00 обед, напомни за 12 часов") == 720
+    assert explicit_offset_minutes("встреча завтра в 15:00, напомни за 30 минут") == 30
+    assert explicit_offset_minutes("встреча завтра в 15:00, за час до") == 60
+    assert explicit_offset_minutes("встреча завтра в 15:00, напомни за полчаса") == 30
+    assert explicit_offset_minutes("встреча завтра в 15:00, напомни за сутки") == 1440
+
+
+def test_explicit_offset_absent_when_phrase_is_not_a_shift():
+    assert explicit_offset_minutes("Через 30 минут кофе с коллегой") is None
+    assert explicit_offset_minutes("встреча завтра в 15:00") is None
+    assert explicit_offset_minutes("встреча за 3 человека в 15:00") is None
 

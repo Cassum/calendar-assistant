@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
+from calendar_assistant.llm import JsonCompleter as JsonCompleter
+
 NODE_CREATE_EVENT = "create_event"
 NODE_READ_EVENTS = "read_events"
 NODE_UPDATE_EVENT = "update_event"
@@ -31,12 +33,6 @@ class Route:
 
 class Router(Protocol):
     async def route(self, message: str) -> Route: ...
-
-
-class JsonCompleter(Protocol):
-    """Минимальный шов к LLM: JSON по схеме. Реализуется в llm.py."""
-
-    async def complete_json(self, *, system: str, user: str, schema: dict) -> dict: ...
 
 
 def apply_policy(route: Route, threshold: float) -> Route:

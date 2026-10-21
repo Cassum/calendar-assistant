@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from aiogram import Dispatcher, F
-from aiogram.filters import CommandStart
+from aiogram.filters import Command, CommandStart
 from aiogram.types import Message
 
 from calendar_assistant import monitoring
@@ -11,7 +11,18 @@ log = get_logger(__name__)
 
 TEMPLATE_START = (
     "Я создаю события календаря и напоминаю о них. "
-    "Напиши, например: «Встреча с Иваном завтра в 15:00, напомни за полчаса»"
+    "Напиши, например: «Встреча с Иваном завтра в 15:00, напомни за полчаса». "
+    "Команда /help — что я умею."
+)
+TEMPLATE_HELP = (
+    "Я создаю события календаря и напоминаю о них.\n"
+    "Примеры:\n"
+    "• «Встреча с Иваном завтра в 15:00, напомни за полчаса» — создать событие\n"
+    "• «Стендап каждый понедельник в 10:00» — создать серию\n"
+    "• «Что у меня сегодня?» / «Что у меня 22.10?» — прочитать события\n"
+    "• «Перенеси встречу на пятницу в 14:00» — изменить событие\n"
+    "• «Отмени стендап в понедельник» — отменить одно вхождение\n"
+    "• «Отмени всё завтра» — отменить несколько (спрошу подтверждение)"
 )
 TEMPLATE_INTERNAL_ERROR = "Что-то пошло не так. Попробуй ещё раз."
 
@@ -23,6 +34,10 @@ def build_dispatcher(graph) -> Dispatcher:
     @dp.message(CommandStart())
     async def on_start(message: Message) -> None:
         await message.answer(TEMPLATE_START)
+
+    @dp.message(Command("help"))
+    async def on_help(message: Message) -> None:
+        await message.answer(TEMPLATE_HELP)
 
     @dp.message(F.text)
     async def on_text(message: Message) -> None:

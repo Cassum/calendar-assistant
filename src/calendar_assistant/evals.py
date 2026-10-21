@@ -18,6 +18,7 @@ from tzlocal import get_localzone
 from calendar_assistant import _upgrade_db
 from calendar_assistant.calendar_tools import SqliteCalendarTools
 from calendar_assistant.config import Config, load_config
+from calendar_assistant.date_parser import make_date_parser
 from calendar_assistant.db import repo
 from calendar_assistant.db.session import create_engine_and_sessions
 from calendar_assistant.graph import (
@@ -717,6 +718,7 @@ async def _run_case(
     cfg: Config,
     router,
     counting: CountingLLM,
+    date_parser,
     template_db: Path,
     workdir: Path,
     tz,
@@ -733,6 +735,7 @@ async def _run_case(
         tools=tools,
         threshold=cfg.router.threshold,
         layer_name=cfg.router.layer,
+        date_parser=date_parser,
     )
     now_local = datetime.now(tz)
     try:
@@ -781,6 +784,7 @@ async def run_evals(
     cfg = load_config(config_path)
     counting = CountingLLM(llm_client if llm_client is not None else LLMClient(cfg.llm))
     router = make_router(cfg, counting)
+    date_parser = make_date_parser(cfg, counting)
     tz = get_localzone()
     evaluations: list[CaseEvaluation] = []
     with tempfile.TemporaryDirectory(prefix="calendar-assistant-evals-") as td:
@@ -794,6 +798,7 @@ async def run_evals(
                 cfg=cfg,
                 router=router,
                 counting=counting,
+                date_parser=date_parser,
                 template_db=template_db,
                 workdir=workdir,
                 tz=tz,

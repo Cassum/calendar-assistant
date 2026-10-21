@@ -396,6 +396,31 @@ async def materialize_series(
     return len(occurrences)
 
 
+async def delete_series_occurrences(
+    factory: SessionFactory,
+    *,
+    owner_telegram_id: int,
+    series_id: int,
+    since: datetime,
+) -> int:
+    """Гашение Серии: удалить её предстоящие Вхождения (каскадом уходят Напоминания).
+
+    Начавшиеся строго позже since Вхождения — ещё не начатое будущее; прошлое
+    остаётся историей. Возвращает число удалённых Вхождений.
+    """
+    async with factory() as session:
+        stmt = select(Event).where(
+            Event.series_id == series_id,
+            Event.owner_telegram_id == owner_telegram_id,
+            Event.starts_at > to_utc(since),
+        )
+        events = list((await session.execute(stmt)).scalars())
+        for event in events:
+            await session.delete(event)
+        await session.commit()
+        return len(events)
+
+
 async def replace_series_occurrences(
     factory: SessionFactory,
     *,

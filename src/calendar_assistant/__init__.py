@@ -10,6 +10,7 @@ from alembic import command
 from calendar_assistant.bot import build_dispatcher
 from calendar_assistant.calendar_tools import SqliteCalendarTools
 from calendar_assistant.config import Config, ConfigError, load_config
+from calendar_assistant.date_parser import make_date_parser
 from calendar_assistant.db.session import create_engine_and_sessions
 from calendar_assistant.graph import build_graph
 from calendar_assistant.llm import LLMClient
@@ -43,12 +44,14 @@ async def _run(cfg: Config) -> None:
     llm = LLMClient(cfg.llm)
     router = make_router(cfg, llm)
     tools = SqliteCalendarTools(factory, cfg.reminders.default_offset_minutes)
+    date_parser = make_date_parser(cfg, llm)
     graph = build_graph(
         router=router,
         llm=llm,
         tools=tools,
         threshold=cfg.router.threshold,
         layer_name=cfg.router.layer,
+        date_parser=date_parser,
     )
 
     bot = Bot(token=cfg.bot.token.get_secret_value())
@@ -72,6 +75,7 @@ async def _run(cfg: Config) -> None:
     log.info(
         "bot.starting",
         router=cfg.router.layer,
+        dates=cfg.dates.layer,
         tick_seconds=cfg.reminders.tick_seconds,
     )
     try:
@@ -98,6 +102,7 @@ def main() -> None:
     log.info(
         "config.loaded",
         router=cfg.router.layer,
+        dates=cfg.dates.layer,
         llm_provider=cfg.llm.provider,
         llm_base_url=cfg.llm.base_url,
         llm_model=cfg.llm.model,

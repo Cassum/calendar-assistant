@@ -35,10 +35,17 @@ class TestClampOffset:
     def test_none_offset_untouched(self):
         assert _clamp_offset(None, STARTS_IN_2H, NOW) is None
 
-    def test_offset_with_fire_in_past_dropped(self):
-        """Событие через 10 минут и сдвиг 10 → fire = сейчас: напоминание сразу, отбрасываем."""
+    def test_offset_with_fire_in_past_kept_while_event_not_started(self):
+        """«напомни за 10 минут» и событие через 10 минут: сдвиг остаётся.
+
+        Напоминание сработает сразу — но сдвиг из реплики не теряем.
+        """
         starts = NOW + timedelta(minutes=10)
-        assert _clamp_offset(10, starts, NOW) is None
+        assert _clamp_offset(10, starts, NOW) == 10
+
+    def test_offset_dropped_when_event_already_started(self):
+        """Событие уже началось — сдвиг в прошлом, отпускаем."""
+        assert _clamp_offset(30, NOW - timedelta(minutes=1), NOW) is None
 
     def test_valid_offset_kept(self):
         assert _clamp_offset(30, STARTS_IN_2H, NOW) == 30
@@ -76,7 +83,8 @@ class TestCreateEventWithReminderClamp:
         assert await _stored_offsets(factory) == [None]
         await engine.dispose()
 
-    async def test_past_fire_offset_becomes_no_offset(self, tmp_path):
+    async def test_fire_in_past_offset_kept_while_event_not_started(self, tmp_path):
+        """Явный сдвиг не теряем, пока Событие не началось."""
         engine, factory = await _db(tmp_path)
         tools = SqliteCalendarTools(factory, default_offset_minutes=0)
         made = await tools.create_event_with_reminder(
@@ -86,8 +94,23 @@ class TestCreateEventWithReminderClamp:
             reminder_offset_minutes=10,
             now=NOW,
         )
+        assert made.offset_minutes == 10
+        assert made.fire_at == NOW
+        assert await _stored_offsets(factory) == [10]
+        await engine.dispose()
+
+    async def test_started_event_offset_becomes_no_offset(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        made = await tools.create_event_with_reminder(
+            telegram_id=777,
+            title="Пельмени",
+            starts_at=NOW - timedelta(minutes=1),
+            reminder_offset_minutes=10,
+            now=NOW,
+        )
         assert made.offset_minutes == 0
-        assert made.fire_at == NOW + timedelta(minutes=10)
+        assert made.fire_at == NOW - timedelta(minutes=1)
         assert await _stored_offsets(factory) == [None]
         await engine.dispose()
 
@@ -214,6 +237,27 @@ class TestFindEvents:
         assert [f.title for f in found] == ["Вчерашняя"]
         await engine.dispose()
 
+    async def test_today_filter_hides_already_started_events(self, tmp_path):
+        """«Что у меня сегодня?» — только то, что ещё не началось."""
+        engine, factory = await _db(tmp_path)
+        today = NOW
+        await _seed_event(factory, title="Уже прошло", starts_at=today - timedelta(hours=2))
+        await _seed_event(factory, title="Ещё впереди", starts_at=today + timedelta(hours=2))
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        found = await tools.find_events(telegram_id=777, day=today, now=NOW)
+        assert [f.title for f in found] == ["Ещё впереди"]
+        await engine.dispose()
+
+    async def test_other_day_keeps_started_events(self, tmp_path):
+        """Чужой день — фильтр «не началось» не применяется."""
+        engine, factory = await _db(tmp_path)
+        await _seed_event(factory, title="Утренняя", starts_at=DAY1 - timedelta(hours=6))
+        await _seed_event(factory, title="Вечерняя", starts_at=DAY1 + timedelta(hours=6))
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        found = await tools.find_events(telegram_id=777, day=DAY1, now=NOW)
+        assert [f.title for f in found] == ["Утренняя", "Вечерняя"]
+        await engine.dispose()
+
     async def test_foreign_owner_ignored(self, tmp_path):
         engine, factory = await _db(tmp_path)
         await _seed_event(factory, title="Чужая", starts_at=DAY1, owner=888)
@@ -282,8 +326,8 @@ class TestUpdateEvent:
         assert repo.as_utc(pending[0].fire_at) == DAY1 - timedelta(minutes=10)
         await engine.dispose()
 
-    async def test_offset_clamped_when_fire_lands_in_past(self, tmp_path):
-        """Перенос в ближайшее будущее: сдвиг 10 минут не помещается → без сдвига."""
+    async def test_offset_kept_when_event_not_started_yet(self, tmp_path):
+        """Перенос в ближайшее будущее: явный сдвиг 10 минут остаётся."""
         engine, factory = await _db(tmp_path)
         event_id = await _seed_event(factory, title="Встреча", starts_at=DAY1, offset=10)
         tools = SqliteCalendarTools(factory, default_offset_minutes=0)
@@ -292,12 +336,12 @@ class TestUpdateEvent:
             telegram_id=777, event_id=event_id, starts_at=new_starts,
             reminder_offset_minutes=10, now=NOW,
         )
-        assert updated.offset_minutes == 0
-        assert updated.fire_at == new_starts
+        assert updated.offset_minutes == 10
+        assert updated.fire_at == new_starts - timedelta(minutes=10)
         event = await repo.get_event(factory, owner_telegram_id=777, event_id=event_id)
-        assert event.reminder_offset_minutes is None  # override снят
+        assert event.reminder_offset_minutes == 10
         pending = [r for r in event.reminders if r.status == STATUS_PENDING]
-        assert repo.as_utc(pending[0].fire_at) == new_starts
+        assert repo.as_utc(pending[0].fire_at) == new_starts - timedelta(minutes=10)
         await engine.dispose()
 
     async def test_wrong_owner_returns_none_and_keeps_event(self, tmp_path):
@@ -751,29 +795,7 @@ class TestUpdateSeries:
         await engine.dispose()
 
 
-class TestDeactivateSeries:
-    async def test_deactivation_stops_further_materialization(self, tmp_path):
-        engine, factory = await _db(tmp_path)
-        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
-        series_id = await _seed_series(factory, anchor=DAY1, freq="daily")
-        before = await tools.find_events(telegram_id=777, now=NOW)
-        assert len(before) > 1
-
-        assert await tools.deactivate_series(telegram_id=777, series_id=series_id) is True
-        after = await tools.find_events(telegram_id=777, now=NOW)
-        assert after == before  # нарезанное живёт, нового не появляется
-        await engine.dispose()
-
-    async def test_foreign_series_is_not_deactivated(self, tmp_path):
-        engine, factory = await _db(tmp_path)
-        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
-        series_id = await _seed_series(factory, anchor=DAY1)
-
-        assert await tools.deactivate_series(telegram_id=888, series_id=series_id) is False
-        series = await repo.get_series(factory, owner_telegram_id=777, series_id=series_id)
-        assert series is not None and series.active is True
-        await engine.dispose()
-
+class TestDeletedOccurrence:
     async def test_deleted_day_occurrence_is_not_regenerated(self, tmp_path):
         engine, factory = await _db(tmp_path)
         tools = SqliteCalendarTools(factory, default_offset_minutes=0)
@@ -784,4 +806,63 @@ class TestDeactivateSeries:
         assert await tools.delete_event(telegram_id=777, event_id=found[0].event_id)
         after = await tools.find_events(telegram_id=777, now=NOW)
         assert [e.event_id for e in after] == [e.event_id for e in found[1:]]
+        await engine.dispose()
+
+
+class TestCancelSeries:
+    async def test_cancelling_removes_future_occurrences(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        series_id = await _seed_series(factory, anchor=DAY1, freq="daily")
+        before = await tools.find_events(telegram_id=777, now=NOW)
+        assert len(before) > 1
+
+        removed = await tools.cancel_series(telegram_id=777, series_id=series_id, now=NOW)
+        assert removed == len(before)
+        assert await _series_starts(factory, series_id) == []
+        await engine.dispose()
+
+    async def test_cancelled_series_is_not_materialized_again(self, tmp_path):
+        """Погашенная Серия не воскресает при следующем обращении к БД."""
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        series_id = await _seed_series(factory, anchor=DAY1, freq="daily")
+        await tools.find_events(telegram_id=777, now=NOW)
+
+        await tools.cancel_series(telegram_id=777, series_id=series_id, now=NOW)
+        after = await tools.find_events(telegram_id=777, now=NOW)
+        assert after == []
+        await engine.dispose()
+
+    async def test_cancelling_keeps_past_occurrences_as_history(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        past = NOW - timedelta(days=2)
+        series_id = await _seed_series(factory, anchor=past, freq="daily")
+        await tools.find_events(telegram_id=777, now=NOW)
+
+        await tools.cancel_series(telegram_id=777, series_id=series_id, now=NOW)
+        starts = await _series_starts(factory, series_id)
+        assert [s for s in starts if s <= NOW] != []
+        await engine.dispose()
+
+    async def test_reminders_of_cancelled_occurrences_go_away(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        series_id = await _seed_series(factory, anchor=DAY1, freq="daily", offset=15)
+        await tools.find_events(telegram_id=777, now=NOW)
+
+        await tools.cancel_series(telegram_id=777, series_id=series_id, now=NOW)
+        assert await _series_fires(factory, series_id) == []
+        await engine.dispose()
+
+    async def test_foreign_series_is_not_cancelled(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        series_id = await _seed_series(factory, anchor=DAY1)
+
+        removed = await tools.cancel_series(telegram_id=888, series_id=series_id, now=NOW)
+        assert removed == 0
+        series = await repo.get_series(factory, owner_telegram_id=777, series_id=series_id)
+        assert series is not None and series.active is True
         await engine.dispose()

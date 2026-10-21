@@ -157,6 +157,33 @@ class TestLoadConfig:
             load_config(p)
 
 
+class TestDatesConfig:
+    def test_default_layer_is_hybrid(self, clean_env, tmp_path):
+        p = _write_yaml(tmp_path, '  provider: "ollama"\n  model: "qwen3:8b"\n')
+        cfg = load_config(p)
+        assert cfg.dates.layer == "hybrid"
+
+    def test_layer_from_yaml(self, clean_env, tmp_path):
+        p = tmp_path / "config.yaml"
+        p.write_text(
+            'llm:\n  provider: "ollama"\n  model: "qwen3:8b"\n'
+            "bot:\n  token: x\ndates:\n  layer: code\n",
+            encoding="utf-8",
+        )
+        cfg = load_config(p)
+        assert cfg.dates.layer == "code"
+
+    def test_unknown_layer_rejected(self, clean_env, tmp_path):
+        p = tmp_path / "config.yaml"
+        p.write_text(
+            'llm:\n  provider: "ollama"\n  model: "qwen3:8b"\n'
+            "bot:\n  token: x\ndates:\n  layer: magic\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ConfigError):
+            load_config(p)
+
+
 class TestEnvOverrides:
     def test_database_url_env_override(self, clean_env, monkeypatch, tmp_path):
         monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:////app/data/calendar.db")

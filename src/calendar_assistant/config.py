@@ -67,6 +67,12 @@ class RouterConfig(BaseModel):
     threshold: float = Field(default=0.25, ge=0.0, le=1.0)
 
 
+class DatesConfig(BaseModel):
+    # разбор даты: "hybrid" — код берёт своё, LLM дочитывает незнакомые форматы;
+    # "code" — только код; "llm" — только отдельный вызов LLM
+    layer: Literal["hybrid", "code", "llm"] = "hybrid"
+
+
 class RemindersConfig(BaseModel):
     default_offset_minutes: int = 0
     tick_seconds: int = 30
@@ -83,6 +89,7 @@ class Config(BaseModel):
     llm: LLMConfig
     bot: BotConfig
     router: RouterConfig = RouterConfig()
+    dates: DatesConfig = DatesConfig()
     reminders: RemindersConfig = RemindersConfig()
     langfuse: LangfuseConfig = LangfuseConfig()
     database_url: str = "sqlite+aiosqlite:///./calendar.db"

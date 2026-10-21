@@ -15,16 +15,16 @@ DEFAULT_TITLE_FALLBACK = "Встреча"
 
 
 def _clamp_offset(offset: int | None, starts_at: datetime, now: datetime) -> int | None:
-    """Смещение Напоминания из реплики не доверяем дальше нуля.
+    """Смещение Напоминания из реплики: отрицательному не верим, явный — держим.
 
-    <= 0 («через N минут» вылилось в -N) → без сдвига; сдвиг в прошлом
-    (fire = starts - offset уже наступил) → тоже без сдвига: напоминание в момент события.
+    «напомни за 10 минут» — это сдвиг Напоминания, а не время события: пока
+    Событие не началось, сдвиг остаётся. Началось — сдвиг в прошлом, отпускаем.
     """
     if offset is None or offset <= 0:
         return None
     starts = starts_at if starts_at.tzinfo else starts_at.replace(tzinfo=UTC)
     current = now if now.tzinfo else now.replace(tzinfo=UTC)
-    if starts - timedelta(minutes=offset) <= current:
+    if starts <= current:
         return None
     return offset
 
@@ -137,12 +137,13 @@ class CalendarTools(Protocol):
         event_id: int,
     ) -> DeletedEvent | None: ...
 
-    async def deactivate_series(
+    async def cancel_series(
         self,
         *,
         telegram_id: int,
         series_id: int,
-    ) -> bool: ...
+        now: datetime | None = None,
+    ) -> int: ...
 
 
 class SqliteCalendarTools:
@@ -259,7 +260,8 @@ class SqliteCalendarTools:
 
         Без дня — только предстоящие события (Чтение без фильтра и неявное
         Чтение Правки/Отмены): прошлое не показываем. Явный день берётся
-        как есть, даже если он в прошлом.
+        как есть, но если день — сегодняшний, уже начавшиеся События
+        отсекаются: «что у меня сегодня?» — про то, что ещё впереди.
         """
         current = now if now is not None else datetime.now(UTC)
         await self._ensure_series_horizon(telegram_id, current)
@@ -269,6 +271,9 @@ class SqliteCalendarTools:
             start = local_day.astimezone(get_localzone())
             since = start.replace(hour=0, minute=0, second=0, microsecond=0)
             until = since + timedelta(days=1)
+            if since <= current < until:
+                # сегодня: прошедшие События не показываем
+                since = current
         else:
             since = current
         events = await repo.find_events(
@@ -450,11 +455,29 @@ class SqliteCalendarTools:
             starts_at=repo.as_utc(event.starts_at),
         )
 
-    async def deactivate_series(self, *, telegram_id: int, series_id: int) -> bool:
-        """Погасить Серию: догенерация прекращается, нарезанные Вхождения гаснут сами."""
-        return await repo.set_series_active(
+    async def cancel_series(
+        self,
+        *,
+        telegram_id: int,
+        series_id: int,
+        now: datetime | None = None,
+    ) -> int:
+        """Отменить Серию целиком: догенерация встаёт, предстоящие Вхождения уходят.
+
+        Порядок обязателен: сначала гасим Серию (иначе следующая выборка
+        догенерирует Вхождения заново), потом вычищаем нарезанные.
+        Возвращает число удалённых Вхождений.
+        """
+        current = now if now is not None else datetime.now(UTC)
+        await repo.set_series_active(
             self._factory,
             owner_telegram_id=telegram_id,
             series_id=series_id,
             active=False,
+        )
+        return await repo.delete_series_occurrences(
+            self._factory,
+            owner_telegram_id=telegram_id,
+            series_id=series_id,
+            since=current,
         )

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Protocol
 
 from openai import AsyncOpenAI, BadRequestError
 
@@ -14,6 +15,15 @@ log = get_logger(__name__)
 # бесплатные модели отдают пустой content в духе 1 ответа из 10 — повторяем
 _MAX_ATTEMPTS = 3
 _EMPTY_PAUSE_SECONDS = 1.0
+
+
+class JsonCompleter(Protocol):
+    """Минимальный шов к LLM: JSON по схеме. Реализуется в llm.py.
+
+    Шов общий для роутера, разбора даты и графа: подменяется без правок нод.
+    """
+
+    async def complete_json(self, *, system: str, user: str, schema: dict) -> dict: ...
 
 
 def _usage_details(resp) -> dict | None:

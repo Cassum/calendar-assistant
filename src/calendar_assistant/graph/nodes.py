@@ -17,7 +17,8 @@ from calendar_assistant.calendar_tools import (
     UpdatedEvent,
     UpdatedSeries,
 )
-from calendar_assistant.dates import parse_event_datetime
+from calendar_assistant.date_parser import CodeDateParser, DateParser
+from calendar_assistant.dates import explicit_offset_minutes, sanitize_offset
 from calendar_assistant.db.models import FREQ_WEEKDAYS, FREQ_WEEKLY
 from calendar_assistant.graph.state import GraphState
 from calendar_assistant.logs import get_logger
@@ -60,6 +61,21 @@ _NO_WORDS = frozenset({"нет", "не надо", "не нужно", "не хо�
 # «в 15:00» / «в 15 часов» / «в 9 утра» — явное время в реплике
 _EXPLICIT_TIME_RE = re.compile(
     r"\b\d{1,2}:\d{2}\b|\bв\s+\d{1,2}\s*(?:час\w*|утра|дня|вечера|ночи)\b",
+    re.IGNORECASE,
+)
+
+# дата или время целиком — не упоминание события: «что 22.10?» не про «22.10»
+_DATE_ONLY_RE = re.compile(
+    r"^(?:сегодня|вчера|завтра|послезавтра|сейчас|"
+    r"\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?|"
+    r"(?:в\s*)?\d{1,2}:\d{2}|"
+    r"(?:в\s*)?\d{1,2}\s*(?:час\w*|утра|дня|вечера|ночи))$",
+    re.IGNORECASE,
+)
+
+# приветствие в начале реплики — не часть названия события
+_GREETING_RE = re.compile(
+    r"^\s*(?:доброе утро|добрый день|добрый вечер|здравствуй\w*|привет\w*|хай)\b[,\s]*",
     re.IGNORECASE,
 )
 
@@ -109,7 +125,9 @@ EVENT_EXTRACT_SCHEMA: dict = {
 EVENT_EXTRACT_SYSTEM = (
     "Ты извлекаешь из сообщения пользователя данные события календаря.\n"
     "Верни JSON:\n"
-    "- title: краткое название события (2-6 слов), null, если названия нет;\n"
+    "- title: название события СЛОВАМИ ИЗ РЕПЛИКИ (1-6 слов), без перефразирования; "
+    "служебные слова («запланируй», «напомни», «создай», «добрый день») в название "
+    "НЕ клади; null, только если названия в реплике нет;\n"
     "- reminder_offset_minutes: смещение напоминания от начала события В МИНУТАХ, "
     "только из явной формулировки «за N до»/«напомни за N» "
     "(«за полчаса» → 30, «за 10 минут» → 10, «за день» → 1440); "
@@ -146,7 +164,8 @@ REFERENCE_SYSTEM = (
     "Верни JSON:\n"
     "- reference: ключевые слова из названия упоминаемого события "
     "(«встреча с Иваном», «у стоматолога»), null, если конкретное событие не названо.\n"
-    "Дату и время в reference НЕ клади — их извлекает код."
+    "Дату и время в reference НЕ клади — их извлекает код: «сегодня», «завтра», "
+    "«22.10», «в 15:00» — это не упоминание события."
 )
 
 UPDATE_EXTRACT_SCHEMA: dict = {
@@ -194,14 +213,33 @@ async def _extract_fields(
 ) -> dict:
     """Извлечение полей из реплики; сбой LLM — пустой dict (код работает вслепую)."""
     try:
-        return await llm.complete_json(system=system, user=message, schema=schema)
+        return await llm.complete_json(
+            system=system, user=_GREETING_RE.sub("", message).strip() or message, schema=schema
+        )
     except Exception as e:
         log.warning(f"{node}.extract_llm_error", error=str(e))
         return {}
 
 
+def _offset_minutes(message: str, from_llm: int | None) -> int | None:
+    """Сдвиг Напоминания: разбор кода важнее разбора LLM.
+
+    Код разбирает «напомни за 30 минут» безошибочно; LLM путает единицы
+    («за 12 часов» → 120). Если кода не хватило — берём разбор LLM,
+    отбросив подмену «через N минут» (это время события).
+    """
+    explicit = explicit_offset_minutes(message)
+    if explicit is not None:
+        return explicit
+    return sanitize_offset(message, from_llm)
+
+
 def _reference(fields: dict) -> str | None:
-    return str(fields["reference"]) if fields.get("reference") else None
+    """Упоминание события из разбора LLM; дата и время упоминанием не считаются."""
+    raw = str(fields["reference"]).strip().strip(" .,!?;:") if fields.get("reference") else ""
+    if not raw or _DATE_ONLY_RE.match(raw):
+        return None
+    return raw
 
 
 def _candidates_reply(found: list[FoundEvent]) -> str:
@@ -271,7 +309,7 @@ def _list_reply(found: list[FoundEvent], *, series_grouped: bool = False) -> str
 def _updated_reply(u: UpdatedEvent) -> str:
     reply = f"Изменил: «{u.title}» — {_fmt_local(u.starts_at)}."
     if u.offset_minutes:
-        reply += f" Напомню за {u.offset_minutes} минут ({_fmt_local(u.fire_at)})."
+        reply += f" Напомню за {_minutes(u.offset_minutes)} ({_fmt_local(u.fire_at)})."
     return reply
 
 
@@ -284,7 +322,7 @@ def _updated_series_reply(ref: SeriesRef, u: UpdatedSeries) -> str:
         f"(след. {local.strftime('%d.%m')})."
     )
     if u.offset_minutes:
-        reply += f" Напомню за {u.offset_minutes} минут ({_fmt_local(u.next_fire_at)})."
+        reply += f" Напомню за {_minutes(u.offset_minutes)} ({_fmt_local(u.next_fire_at)})."
     return reply
 
 
@@ -308,6 +346,11 @@ def _plural(n: int, one: str, few: str, many: str) -> str:
     if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
         return few
     return many
+
+
+def _minutes(n: int) -> str:
+    """Сдвиг Напоминания словами: «2 минуты», «5 минут», «21 минуту»."""
+    return f"{n} {_plural(n, 'минуту', 'минуты', 'минут')}"
 
 
 def _events_plural(n: int) -> str:
@@ -428,11 +471,14 @@ def build_graph(
     tools: CalendarTools,
     threshold: float,
     layer_name: str,
+    date_parser: DateParser | None = None,
 ):
     """Собрать граф: route → create/read/update/delete + unrecognized (Шаблонные реплики)."""
 
     # chat_id → Кандидаты, ждущие Подтверждения («да»/«нет») на массовую Отмену
     pending_deletes: dict[int, PendingDelete] = {}
+    # разбор даты/времени: по умолчанию код, в проде — гибрид (код + отдельный LLM)
+    parser: DateParser = date_parser or CodeDateParser()
 
     async def route_node(state: GraphState) -> GraphState:
         chat_id = state.get("chat_id")
@@ -473,7 +519,7 @@ def build_graph(
 
     async def create_event_node(state: GraphState) -> GraphState:
         message = state["message"]
-        starts_at = parse_event_datetime(message).dt
+        starts_at = (await parser.parse(message)).dt
         if starts_at is None:
             log.info("create_event.missing_datetime", message=message)
             return {"reply": TEMPLATE_MISSING_DATETIME}
@@ -482,7 +528,7 @@ def build_graph(
             node="create_event",
         )
         title = fields.get("title") or None
-        offset = fields.get("reminder_offset_minutes")
+        offset = _offset_minutes(message, fields.get("reminder_offset_minutes"))
         recurrence = parse_recurrence(fields.get("recurrence"))
         if recurrence is not None:
             starts_at = first_occurrence(starts_at, *recurrence)
@@ -516,7 +562,7 @@ def build_graph(
 
     async def read_events_node(state: GraphState) -> GraphState:
         message = state["message"]
-        day = parse_event_datetime(message).dt
+        day = (await parser.parse(message)).dt
         fields = await _extract_fields(
             llm, message, system=REFERENCE_SYSTEM, schema=REFERENCE_SCHEMA,
             node="read_events",
@@ -540,8 +586,8 @@ def build_graph(
             node="update_event",
         )
         new_title = fields.get("new_title") or None
-        offset = fields.get("reminder_offset_minutes")
-        parsed = parse_event_datetime(message)
+        offset = _offset_minutes(message, fields.get("reminder_offset_minutes"))
+        parsed = await parser.parse(message)
         new_dt = parsed.dt
         found = await tools.find_events(
             telegram_id=state["chat_id"], day=None, reference=_reference(fields)
@@ -614,7 +660,7 @@ def build_graph(
             return {"reply": TEMPLATE_DELETE_DECLINED}
         if verdict == "yes":
             return await _delete_pending(chat_id)
-        day = parse_event_datetime(message).dt
+        day = (await parser.parse(message)).dt
         fields = await _extract_fields(
             llm, message, system=REFERENCE_SYSTEM, schema=REFERENCE_SCHEMA,
             node="delete_event",
@@ -625,28 +671,37 @@ def build_graph(
         if not found:
             log.info("delete_event.not_found", message=message)
             return {"reply": TEMPLATE_NOT_FOUND}
-        grouped = day is None
-        display = _collapse_series(found) if grouped else found
+        # Отмена нескольких Кандидатов разом — по Подтверждению и гасит Серии целиком:
+        # точечная отмена с явным днём гасит одно Вхождение
+        mass = len(found) > 1
         series_ids = tuple(dict.fromkeys(e.series.series_id for e in found if e.series))
-        if len(found) > 1:
+        whole_series = mass or day is None
+        display = _collapse_series(found) if whole_series else found
+        if mass:
             # выборка: показываем Кандидатов и ждём Подтверждения, не угадываем
             pending_deletes[chat_id] = PendingDelete(
                 event_ids=tuple(e.event_id for e in found),
-                # без дня гасим Серии целиком — иначе догенерация воскресила бы Вхождения
-                series_ids=series_ids if grouped else (),
+                # Серию гасим целиком — иначе догенерация воскресила бы Вхождения
+                series_ids=series_ids if whole_series else (),
                 display=tuple(display),
             )
             log.info("delete_event.confirm_requested", chat_id=chat_id, count=len(found))
-            return {"reply": _confirm_reply(display, series_grouped=grouped)}
+            return {"reply": _confirm_reply(display, series_grouped=whole_series)}
         event = found[0]
-        series_id = event.series.series_id if grouped and event.series is not None else None
+        series = event.series if whole_series else None
         try:
-            if series_id is not None:
-                gone = await tools.deactivate_series(telegram_id=chat_id, series_id=series_id)
-                log.info("delete_event.series_deactivated", series_id=series_id, ok=gone)
             deleted = await tools.delete_event(
                 telegram_id=chat_id, event_id=event.event_id
             )
+            if series is not None:
+                removed = await tools.cancel_series(
+                    telegram_id=chat_id, series_id=series.series_id
+                )
+                log.info(
+                    "delete_event.series_cancelled",
+                    series_id=series.series_id,
+                    removed=removed,
+                )
         except Exception as e:
             log.error("delete_event.save_error", error=str(e))
             return {"reply": TEMPLATE_DELETE_ERROR}
@@ -654,8 +709,8 @@ def build_graph(
             log.info("delete_event.not_found", event_id=event.event_id)
             return {"reply": TEMPLATE_NOT_FOUND}
         log.info("delete_event.deleted", event_id=deleted.event_id)
-        if series_id is not None and event.series is not None:
-            return {"reply": _deleted_series_reply(event.title, event.series, event.starts_at)}
+        if series is not None:
+            return {"reply": _deleted_series_reply(event.title, series, event.starts_at)}
         return {"reply": _deleted_reply(deleted)}
 
     async def _delete_pending(chat_id: int) -> GraphState:
@@ -667,8 +722,12 @@ def build_graph(
         deleted: list[DeletedEvent] = []
         try:
             for series_id in pending.series_ids:
-                gone = await tools.deactivate_series(telegram_id=chat_id, series_id=series_id)
-                log.info("delete_event.series_deactivated", series_id=series_id, ok=gone)
+                removed = await tools.cancel_series(
+                    telegram_id=chat_id, series_id=series_id
+                )
+                log.info(
+                    "delete_event.series_cancelled", series_id=series_id, removed=removed
+                )
             for event_id in pending.event_ids:
                 d = await tools.delete_event(telegram_id=chat_id, event_id=event_id)
                 if d is not None:
@@ -676,12 +735,17 @@ def build_graph(
         except Exception as e:
             log.error("delete_event.save_error", error=str(e), deleted=len(deleted))
             return {"reply": TEMPLATE_DELETE_ERROR}
-        if not deleted:
+        if not deleted and not pending.series_ids:
             log.info(
                 "delete_event.not_found", chat_id=chat_id, count=len(pending.event_ids)
             )
             return {"reply": TEMPLATE_NOT_FOUND}
-        log.info("delete_event.deleted_many", chat_id=chat_id, count=len(deleted))
+        log.info(
+            "delete_event.deleted_many",
+            chat_id=chat_id,
+            count=len(deleted),
+            series=len(pending.series_ids),
+        )
         if len(pending.display) == 1 and pending.display[0].series is not None:
             only = pending.display[0]
             return {"reply": _deleted_series_reply(only.title, only.series, only.starts_at)}
@@ -697,7 +761,7 @@ def build_graph(
         fire_local = _fmt_local(state["fire_at"])
         reply = f"Создал: «{title}» — {starts_local}."
         if offset:
-            reply += f" Напомню за {offset} минут ({fire_local})."
+            reply += f" Напомню за {_minutes(offset)} ({fire_local})."
         return {
             "reply": reply
         }
