@@ -79,3 +79,14 @@ class TestSchedulerChatter:
         events = [e.get("event") for e in _lines(log_file)]
         assert "info.event" in events
         assert "debug.event" not in events
+
+
+def test_alembic_does_not_reconfigure_root(tmp_path):
+    """Миграции не должны перебивать root-логгер: fileConfig там ставит хэндлер без уровня."""
+    from calendar_assistant import _upgrade_db
+
+    setup_logging("INFO", tmp_path / "bot.log")
+    root = logging.getLogger()
+    before = list(root.handlers)
+    _upgrade_db(f"sqlite+aiosqlite:///{(tmp_path / 'm.db').as_posix()}")
+    assert list(root.handlers) == before

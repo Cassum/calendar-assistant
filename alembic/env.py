@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from logging.config import fileConfig
 from pathlib import Path
 
@@ -10,7 +11,11 @@ from alembic import context
 
 config = context.config
 
-if config.config_file_name is not None:
+# fileConfig перебивает root-логгер: вешает свой хэндлер без уровня и своим
+# форматом — через него проходил бы любой дебаг. Приложение логирование уже
+# настроило, поэтому root трогаем только при standalone-запуске alembic,
+# когда хэндлеров ещё нет.
+if config.config_file_name is not None and not logging.getLogger().handlers:
     fileConfig(config.config_file_name)
 
 from calendar_assistant.db import models  # noqa: E402,F401  (регистрация таблиц в metadata)

@@ -86,11 +86,13 @@ async def _run(cfg: Config) -> None:
 def main() -> None:
     try:
         cfg = load_config()
-        _upgrade_db(cfg.database_url)
     except ConfigError as e:
         print(f"Ошибка конфигурации: {e}", file=sys.stderr)
         raise SystemExit(1) from e
+    # логирование настраиваем до миграций: alembic конфигурирует root-логгер
+    # через fileConfig, и его хэндлер (без уровня) печатал бы дебаг мимо нас
     setup_logging(cfg.log_level, cfg.log_file)
+    _upgrade_db(cfg.database_url)
     log = get_logger("calendar_assistant")
     langfuse_on = setup_langfuse(cfg.langfuse)
     log.info(
