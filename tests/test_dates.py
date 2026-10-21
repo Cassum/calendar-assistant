@@ -310,3 +310,32 @@ def test_half_past_is_not_a_bare_hour():
     assert parts.clock is None
     assert parts.has_time is False
 
+
+def test_day_of_month_in_future():
+    # «1-го числа» — ближайший будущий 1-й день месяца, а не прошедший
+    got = extract_event_datetime(
+        "зарплата 1-го числа в 12:00", now=datetime(2026, 9, 30, 12, 0)
+    )
+    assert got == _expect(datetime(2026, 10, 1, 12, 0))
+
+
+def test_day_of_month_next_month_when_passed():
+    got = extract_event_datetime(
+        "зарплата 1-го числа в 12:00", now=datetime(2026, 10, 21, 23, 43)
+    )
+    assert got == _expect(datetime(2026, 11, 1, 12, 0))
+
+
+def test_day_of_month_rolls_over_year():
+    got = extract_event_datetime(
+        "зарплата 1-го числа в 12:00", now=datetime(2026, 12, 15, 10, 0)
+    )
+    assert got == _expect(datetime(2027, 1, 1, 12, 0))
+
+
+def test_day_of_month_same_day_later_time_kept():
+    got = extract_event_datetime(
+        "зарплата 1-го числа в 12:00", now=datetime(2026, 10, 1, 10, 0)
+    )
+    assert got == _expect(datetime(2026, 10, 1, 12, 0))
+

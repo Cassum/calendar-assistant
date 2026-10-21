@@ -79,6 +79,8 @@ _WEEKDAY_INDEX = {
 # «01.10.2026» — формат, которым бот сам печатает события (strftime %d.%m.%Y):
 # dateparser в strategy=split видит только год и подставляет дату RELATIVE_BASE
 _ABS_DATE_RE = re.compile(r"(?<!\d)(\d{1,2})\.(\d{1,2})\.(\d{4})(?!\d)")
+# «1-го числа», «1 числа» — день месяца в будущем
+_DAY_OF_MONTH_RE = re.compile(r"(?<!\d)(\d{1,2})\s*-?\s*го\s+числа\b", re.IGNORECASE)
 
 # «через N …» — длительность: время СОБЫТИЯ относительно «сейчас»
 _DURATION_RE = re.compile(r"^через\s+\d", re.IGNORECASE)
@@ -243,6 +245,37 @@ def _to_utc(naive: datetime) -> datetime:
     return naive.replace(tzinfo=get_localzone()).astimezone(UTC)
 
 
+def _day_of_month_anchor(text: str, base: datetime) -> tuple[datetime, str] | None:
+    """«1-го числа в 12:00» — ближайший будущий 1-й день месяца."""
+    m = _DAY_OF_MONTH_RE.search(text)
+    if m is None:
+        return None
+    day = int(m.group(1))
+    if day < 1 or day > 31:
+        return None
+    clock = _clock_in(text)
+    hour, minute = clock if clock is not None else (0, 0)
+    try:
+        candidate_day = base.replace(day=day, hour=hour, minute=minute, second=0, microsecond=0)
+    except ValueError:
+        return None
+    if candidate_day <= base:
+        if base.month == 12:
+            candidate = candidate_day.replace(year=base.year + 1, month=1)
+        else:
+            try:
+                candidate = candidate_day.replace(month=base.month + 1)
+            except ValueError:
+                return None
+    else:
+        candidate = candidate_day
+    try:
+        anchor = candidate
+    except ValueError:
+        return None
+    return _to_utc(anchor), m.group(0)
+
+
 def _absolute_datetime(text: str) -> tuple[datetime, str] | None:
     """«01.10.2026 [в] 14:00» — дата в формате бота, без трактовки dateparser."""
     m = _ABS_DATE_RE.search(text)
@@ -322,6 +355,20 @@ def parse_date_parts(text: str, now: datetime | None = None) -> DateParts:
             has_time=clock is not None,
             phrase=phrase,
             kind=KIND_ABSOLUTE,
+        )
+
+    dom = _day_of_month_anchor(normalized, base)
+    if dom is not None:
+        dt, phrase = dom
+        local = dt.astimezone(get_localzone())
+        clock = _clock_in(normalized)
+        return DateParts(
+            day=local.date(),
+            clock=time(clock[0], clock[1]) if clock else time(0, 0),
+            has_date=True,
+            has_time=clock is not None,
+            phrase=phrase,
+            kind=KIND_RELATIVE,
         )
 
     plural = _plural_weekday_anchor(normalized, base)
