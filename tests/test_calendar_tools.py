@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
+from tzlocal import get_localzone
 
 from calendar_assistant.calendar_tools import (
     DeletedEvent,
@@ -15,6 +16,7 @@ from calendar_assistant.db.models import STATUS_PENDING, Event, Reminder
 from calendar_assistant.db.repo import SessionFactory
 from calendar_assistant.db.session import create_engine_and_sessions
 from calendar_assistant.matching import mentions
+from calendar_assistant.series import HORIZON
 
 NOW = datetime(2026, 10, 1, 14, 45, tzinfo=UTC)
 STARTS_IN_2H = NOW + timedelta(hours=2)
@@ -336,4 +338,450 @@ class TestDeleteEvent:
         tools = SqliteCalendarTools(factory, default_offset_minutes=0)
         assert await tools.delete_event(telegram_id=888, event_id=event_id) is None
         assert await repo.get_event(factory, owner_telegram_id=777, event_id=event_id) is not None
+        await engine.dispose()
+
+
+async def _seed_series(
+    factory: SessionFactory,
+    *,
+    anchor: datetime,
+    freq: str = "daily",
+    interval: int = 1,
+    title: str = "Стендап",
+    offset: int | None = None,
+    owner: int = 777,
+    active: bool = True,
+    first: bool = True,
+    default_offset: int = 0,
+) -> int:
+    await repo.upsert_user(factory, owner)
+    series_id = await repo.create_series(
+        factory,
+        owner_telegram_id=owner,
+        title=title,
+        freq=freq,
+        interval=interval,
+        anchor_starts_at=anchor,
+        materialized_until=anchor,
+        reminder_offset_minutes=offset,
+        active=active,
+    )
+    if first:
+        effective = default_offset if offset is None else offset
+        event_id = await repo.create_event(
+            factory,
+            owner_telegram_id=owner,
+            title=title,
+            starts_at=anchor,
+            reminder_offset_minutes=offset,
+            series_id=series_id,
+        )
+        await repo.add_reminder(
+            factory, event_id=event_id, fire_at=anchor - timedelta(minutes=effective)
+        )
+    return series_id
+
+
+async def _series_starts(factory: SessionFactory, series_id: int) -> list[datetime]:
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                select(Event.starts_at)
+                .where(Event.series_id == series_id)
+                .order_by(Event.starts_at)
+            )
+        ).all()
+    return [repo.as_utc(r[0]) for r in rows]
+
+
+async def _series_fires(factory: SessionFactory, series_id: int) -> list:
+    stmt = (
+        select(Event.starts_at, Reminder.fire_at)
+        .join(Reminder, Reminder.event_id == Event.id)
+        .where(Event.series_id == series_id)
+        .order_by(Event.starts_at)
+    )
+    async with factory() as session:
+        rows = (await session.execute(stmt)).all()
+    return [(repo.as_utc(s), repo.as_utc(f)) for s, f in rows]
+
+
+class TestSeriesHorizon:
+    async def test_read_materializes_series_up_to_horizon(self, tmp_path):
+        """Обращение дозакладывает Вхождения до горизонта, время суток держится."""
+        engine, factory = await _db(tmp_path)
+        await _seed_series(factory, anchor=DAY1)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        found = await tools.find_events(telegram_id=777, reference="стендап", now=NOW)
+        starts = [f.starts_at for f in found]
+        assert len(starts) >= 20
+        assert starts == sorted(set(starts))
+        local = get_localzone()
+        assert {s.astimezone(local).strftime("%H:%M") for s in starts} == {
+            DAY1.astimezone(local).strftime("%H:%M")
+        }
+        assert max(starts) <= DAY1 + HORIZON
+        assert max(starts) + timedelta(days=1, hours=2) > DAY1 + HORIZON
+        await engine.dispose()
+
+    async def test_second_read_adds_nothing(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        series_id = await _seed_series(factory, anchor=DAY1)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        await tools.find_events(telegram_id=777, reference="стендап", now=NOW)
+        first = await _series_starts(factory, series_id)
+        await tools.find_events(telegram_id=777, reference="стендап", now=NOW)
+        assert await _series_starts(factory, series_id) == first
+        await engine.dispose()
+
+    async def test_horizon_extends_when_time_passes(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        series_id = await _seed_series(factory, anchor=DAY1)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        await tools.find_events(telegram_id=777, reference="стендап", now=NOW)
+        before = await _series_starts(factory, series_id)
+        await tools.find_events(
+            telegram_id=777, reference="стендап", now=NOW + timedelta(days=20)
+        )
+        after = await _series_starts(factory, series_id)
+        assert len(after) > len(before)
+        assert max(after) <= NOW + timedelta(days=20) + HORIZON
+        await engine.dispose()
+
+    async def test_past_anchor_backfills_only_from_today(self, tmp_path):
+        """Старый якорь не порождает лавину прошлых Вхождений и просроченных Напоминаний."""
+        engine, factory = await _db(tmp_path)
+        old_anchor = NOW - timedelta(days=40)
+        series_id = await _seed_series(factory, anchor=old_anchor, first=False)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        await tools.find_events(telegram_id=777, reference="стендап", now=NOW)
+        starts = await _series_starts(factory, series_id)
+        today = NOW.astimezone(get_localzone()).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        assert starts
+        assert min(starts) >= today
+        assert max(starts) <= NOW + HORIZON
+        assert max(starts) + timedelta(days=1, hours=2) > NOW + HORIZON
+        await engine.dispose()
+
+    async def test_inactive_series_not_materialized(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        series_id = await _seed_series(
+            factory, anchor=DAY1, active=False, first=False
+        )
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        await tools.find_events(telegram_id=777, reference="стендап", now=NOW)
+        assert await _series_starts(factory, series_id) == []
+        await engine.dispose()
+
+    async def test_reminders_born_with_effective_offset(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        series_id = await _seed_series(factory, anchor=DAY1, offset=30)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        await tools.find_events(telegram_id=777, reference="стендап", now=NOW)
+        fires = await _series_fires(factory, series_id)
+        assert fires
+        assert all(f == s - timedelta(minutes=30) for s, f in fires)
+        await engine.dispose()
+
+    async def test_default_offset_applied_to_series_reminders(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        series_id = await _seed_series(
+            factory, anchor=DAY1, offset=None, default_offset=45
+        )
+        tools = SqliteCalendarTools(factory, default_offset_minutes=45)
+        await tools.find_events(telegram_id=777, reference="стендап", now=NOW)
+        fires = await _series_fires(factory, series_id)
+        assert fires
+        assert all(f == s - timedelta(minutes=45) for s, f in fires)
+        await engine.dispose()
+
+
+class TestSeriesRef:
+    async def test_found_events_carry_their_series(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        series_id = await _seed_series(factory, anchor=DAY1, freq="weekly")
+        await _seed_event(factory, title="Разовая", starts_at=DAY2)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        found = await tools.find_events(telegram_id=777, now=NOW)
+        with_series = [f for f in found if f.series is not None]
+        assert with_series
+        assert all(f.series.series_id == series_id for f in with_series)
+        assert all(f.series.freq == "weekly" and f.series.interval == 1 for f in with_series)
+        assert any(f.series is None for f in found)
+        await engine.dispose()
+
+    async def test_inactive_series_still_refenced_by_its_occurrences(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        series_id = await _seed_series(factory, anchor=DAY1, active=False)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        found = await tools.find_events(telegram_id=777, reference="стендап", now=NOW)
+        assert [f.series.series_id for f in found] == [series_id]
+        await engine.dispose()
+
+
+class TestCreateSeries:
+    async def test_series_created_and_horizon_filled_right_away(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        made = await tools.create_event_with_reminder(
+            telegram_id=777,
+            title="Стендап",
+            starts_at=DAY1,
+            reminder_offset_minutes=30,
+            now=NOW,
+            recurrence=("weekly", 1),
+        )
+        assert made.starts_at == DAY1
+        series = await repo.list_series(factory, owner_telegram_id=777)
+        assert len(series) == 1
+        assert (series[0].freq, series[0].interval) == ("weekly", 1)
+        assert repo.as_utc(series[0].anchor_starts_at) == DAY1
+        starts = await _series_starts(factory, series[0].id)
+        assert len(starts) >= 4
+        assert starts[0] == DAY1
+        local = get_localzone()
+        assert {s.astimezone(local).weekday() for s in starts} == {
+            DAY1.astimezone(local).weekday()
+        }
+        fires = await _series_fires(factory, series[0].id)
+        assert all(f == s - timedelta(minutes=30) for s, f in fires)
+        await engine.dispose()
+
+    async def test_weekend_anchor_creates_monday_series(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        saturday = datetime(2026, 10, 3, 12, 0, tzinfo=UTC)
+        made = await tools.create_event_with_reminder(
+            telegram_id=777,
+            title="Будни",
+            starts_at=saturday,
+            reminder_offset_minutes=None,
+            now=NOW,
+            recurrence=("weekdays", 1),
+        )
+        local = made.starts_at.astimezone(get_localzone())
+        assert local.strftime("%d.%m.%Y") == "05.10.2026"
+        assert made.starts_at > saturday
+        series = await repo.list_series(factory, owner_telegram_id=777)
+        assert repo.as_utc(series[0].anchor_starts_at) == made.starts_at
+        await engine.dispose()
+
+    async def test_weekdays_series_never_lands_on_weekend(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        await tools.create_event_with_reminder(
+            telegram_id=777,
+            title="Будни",
+            starts_at=DAY1,
+            reminder_offset_minutes=None,
+            now=NOW,
+            recurrence=("weekdays", 1),
+        )
+        series = await repo.list_series(factory, owner_telegram_id=777)
+        starts = await _series_starts(factory, series[0].id)
+        assert len(starts) >= 15
+        local = get_localzone()
+        assert {s.astimezone(local).weekday() for s in starts} <= {0, 1, 2, 3, 4}
+        await engine.dispose()
+
+    async def test_single_event_creates_no_series(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        made = await tools.create_event_with_reminder(
+            telegram_id=777,
+            title="Разовая",
+            starts_at=STARTS_IN_2H,
+            reminder_offset_minutes=None,
+            now=NOW,
+        )
+        assert made.starts_at == STARTS_IN_2H
+        assert await repo.list_series(factory, owner_telegram_id=777) == []
+        await engine.dispose()
+
+
+async def _event_titles(factory: SessionFactory, series_id: int) -> dict:
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                select(Event.title, Event.starts_at)
+                .where(Event.series_id == series_id)
+                .order_by(Event.starts_at)
+            )
+        ).all()
+    return {repo.as_utc(s): t for t, s in rows}
+
+
+class TestUpdateSeries:
+    async def test_date_move_reslices_future_under_new_anchor(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        series_id = await _seed_series(factory, anchor=DAY1, freq="weekly", offset=30)
+        await tools.find_events(telegram_id=777, now=NOW)
+        assert len(await _series_starts(factory, series_id)) > 1
+
+        friday = datetime(2026, 10, 2, 12, 0, tzinfo=UTC)
+        updated = await tools.update_series(
+            telegram_id=777, series_id=series_id, starts_at=friday, now=NOW
+        )
+        assert updated is not None
+        assert updated.next_starts_at == friday
+        assert updated.offset_minutes == 30
+
+        local = get_localzone()
+        starts = await _series_starts(factory, series_id)
+        assert starts[0] == friday
+        assert {s.astimezone(local).weekday() for s in starts} == {
+            friday.astimezone(local).weekday()
+        }
+        assert all(
+            (b - a) == timedelta(days=7) for a, b in zip(starts, starts[1:], strict=False)
+        )
+        fires = await _series_fires(factory, series_id)
+        assert all(f == s - timedelta(minutes=30) for s, f in fires)
+
+        series = await repo.get_series(factory, owner_telegram_id=777, series_id=series_id)
+        assert repo.as_utc(series.anchor_starts_at) == friday
+        assert repo.as_utc(series.materialized_until) == max(NOW, friday) + HORIZON
+        await engine.dispose()
+
+    async def test_title_only_edit_keeps_dates(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        series_id = await _seed_series(factory, anchor=DAY1, freq="weekly", offset=30)
+        await tools.find_events(telegram_id=777, now=NOW)
+        before = await _series_starts(factory, series_id)
+
+        updated = await tools.update_series(
+            telegram_id=777, series_id=series_id, title="Ретро", now=NOW
+        )
+        assert updated is not None
+        assert updated.title == "Ретро"
+        assert await _series_starts(factory, series_id) == before
+        titles = await _event_titles(factory, series_id)
+        assert set(titles.values()) == {"Ретро"}
+        series = await repo.get_series(factory, owner_telegram_id=777, series_id=series_id)
+        assert repo.as_utc(series.anchor_starts_at) == DAY1
+        await engine.dispose()
+
+    async def test_past_occurrence_is_history_and_survives(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        series_id = await _seed_series(factory, anchor=DAY1, freq="weekly", offset=30)
+        await tools.find_events(telegram_id=777, now=NOW)
+        past = NOW - timedelta(days=2)
+        past_id = await repo.create_event(
+            factory,
+            owner_telegram_id=777,
+            title="Стендап",
+            starts_at=past,
+            reminder_offset_minutes=30,
+            series_id=series_id,
+        )
+        await repo.add_reminder(
+            factory, event_id=past_id, fire_at=past - timedelta(minutes=30)
+        )
+
+        friday = datetime(2026, 10, 2, 12, 0, tzinfo=UTC)
+        await tools.update_series(
+            telegram_id=777,
+            series_id=series_id,
+            starts_at=friday,
+            title="Ретро",
+            now=NOW,
+        )
+        starts = await _series_starts(factory, series_id)
+        assert starts[0] == past
+        assert starts[1] == friday
+        titles = await _event_titles(factory, series_id)
+        assert titles[past] == "Стендап"
+        assert titles[friday] == "Ретро"
+        await engine.dispose()
+
+    async def test_offset_change_resyncs_fires(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        series_id = await _seed_series(factory, anchor=DAY1, freq="weekly", offset=30)
+        await tools.find_events(telegram_id=777, now=NOW)
+
+        updated = await tools.update_series(
+            telegram_id=777, series_id=series_id, reminder_offset_minutes=45, now=NOW
+        )
+        assert updated is not None
+        assert updated.offset_minutes == 45
+        fires = await _series_fires(factory, series_id)
+        assert all(f == s - timedelta(minutes=45) for s, f in fires)
+        await engine.dispose()
+
+    async def test_weekend_anchor_normalizes_for_weekdays_series(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        series_id = await _seed_series(
+            factory, anchor=datetime(2026, 10, 3, 12, 0, tzinfo=UTC), freq="weekdays"
+        )
+        await tools.find_events(telegram_id=777, now=NOW)
+
+        saturday = datetime(2026, 10, 10, 12, 0, tzinfo=UTC)
+        updated = await tools.update_series(
+            telegram_id=777, series_id=series_id, starts_at=saturday, now=NOW
+        )
+        assert updated is not None
+        local = get_localzone()
+        first = updated.next_starts_at.astimezone(local)
+        assert first.strftime("%d.%m.%Y") == "12.10.2026"
+        assert first.weekday() == 0
+        starts = await _series_starts(factory, series_id)
+        assert {s.astimezone(local).weekday() for s in starts} <= {0, 1, 2, 3, 4}
+        await engine.dispose()
+
+    async def test_foreign_series_is_not_touched(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        series_id = await _seed_series(factory, anchor=DAY1, freq="weekly")
+
+        assert (
+            await tools.update_series(
+                telegram_id=888, series_id=series_id, title="Чужое", now=NOW
+            )
+            is None
+        )
+        series = await repo.get_series(factory, owner_telegram_id=777, series_id=series_id)
+        assert series is not None and series.title == "Стендап"
+        await engine.dispose()
+
+
+class TestDeactivateSeries:
+    async def test_deactivation_stops_further_materialization(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        series_id = await _seed_series(factory, anchor=DAY1, freq="daily")
+        before = await tools.find_events(telegram_id=777, now=NOW)
+        assert len(before) > 1
+
+        assert await tools.deactivate_series(telegram_id=777, series_id=series_id) is True
+        after = await tools.find_events(telegram_id=777, now=NOW)
+        assert after == before  # нарезанное живёт, нового не появляется
+        await engine.dispose()
+
+    async def test_foreign_series_is_not_deactivated(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        series_id = await _seed_series(factory, anchor=DAY1)
+
+        assert await tools.deactivate_series(telegram_id=888, series_id=series_id) is False
+        series = await repo.get_series(factory, owner_telegram_id=777, series_id=series_id)
+        assert series is not None and series.active is True
+        await engine.dispose()
+
+    async def test_deleted_day_occurrence_is_not_regenerated(self, tmp_path):
+        engine, factory = await _db(tmp_path)
+        tools = SqliteCalendarTools(factory, default_offset_minutes=0)
+        await _seed_series(factory, anchor=DAY1, freq="daily")
+        found = await tools.find_events(telegram_id=777, now=NOW)
+        assert len(found) > 1
+
+        assert await tools.delete_event(telegram_id=777, event_id=found[0].event_id)
+        after = await tools.find_events(telegram_id=777, now=NOW)
+        assert [e.event_id for e in after] == [e.event_id for e in found[1:]]
         await engine.dispose()

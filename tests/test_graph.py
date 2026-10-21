@@ -6,7 +6,14 @@ from zoneinfo import ZoneInfo
 import pytest
 from tzlocal import get_localzone
 
-from calendar_assistant.calendar_tools import CreatedEvent, DeletedEvent, FoundEvent, UpdatedEvent
+from calendar_assistant.calendar_tools import (
+    CreatedEvent,
+    DeletedEvent,
+    FoundEvent,
+    SeriesRef,
+    UpdatedEvent,
+    UpdatedSeries,
+)
 from calendar_assistant.dates import extract_event_datetime
 from calendar_assistant.graph import (
     TEMPLATE_AMBIGUOUS,
@@ -23,7 +30,7 @@ from calendar_assistant.graph import (
     TEMPLATE_UPDATE_UNCLEAR,
     build_graph,
 )
-from calendar_assistant.graph.nodes import _keep_time_of_day
+from calendar_assistant.graph.nodes import _keep_time_of_day, _series_pattern
 from calendar_assistant.router import (
     NODE_CREATE_EVENT,
     NODE_DELETE_EVENT,
@@ -47,6 +54,24 @@ FOUND_TWO = FoundEvent(
     starts_at=datetime(2026, 10, 6, 9, 0, tzinfo=UTC),
     reminder_offset_minutes=None,
 )
+SERIES_WEEKLY = SeriesRef(series_id=7, freq="weekly", interval=1)
+FOUND_SERIES = [
+    FoundEvent(
+        event_id=11,
+        title="Стендап",
+        starts_at=datetime(2026, 10, 5, 12, 0, tzinfo=UTC),
+        reminder_offset_minutes=15,
+        series=SERIES_WEEKLY,
+    ),
+    FoundEvent(
+        event_id=12,
+        title="Стендап",
+        starts_at=datetime(2026, 10, 12, 12, 0, tzinfo=UTC),
+        reminder_offset_minutes=15,
+        series=SERIES_WEEKLY,
+    ),
+    FOUND_ONE,
+]
 UPDATE_FIELDS = {
     "reference": "встреча",
     "new_title": None,
@@ -85,12 +110,15 @@ class FakeTools:
         self.calls: list[dict] = []
         self.find_calls: list[dict] = []
         self.update_calls: list[dict] = []
+        self.series_update_calls: list[dict] = []
         self.delete_calls: list[dict] = []
+        self.deactivate_calls: list[dict] = []
         self._fail = fail
         self._found = found
 
     async def create_event_with_reminder(
-        self, *, telegram_id: int, title: str, starts_at, reminder_offset_minutes
+        self, *, telegram_id: int, title: str, starts_at, reminder_offset_minutes,
+        recurrence=None,
     ) -> CreatedEvent:
         self.calls.append(
             {
@@ -98,6 +126,7 @@ class FakeTools:
                 "title": title,
                 "starts_at": starts_at,
                 "reminder_offset_minutes": reminder_offset_minutes,
+                "recurrence": recurrence,
             }
         )
         if self._fail:
@@ -110,6 +139,7 @@ class FakeTools:
             fire_at=starts_at - timedelta(minutes=offset),
             offset_minutes=offset,
             title=stored,
+            starts_at=starts_at,
         )
 
     async def find_events(self, *, telegram_id: int, day=None, reference=None):
@@ -145,6 +175,31 @@ class FakeTools:
             fire_at=starts - timedelta(minutes=offset),
         )
 
+    async def update_series(
+        self, *, telegram_id: int, series_id: int, starts_at=None, title=None,
+        reminder_offset_minutes=None, now=None,
+    ) -> UpdatedSeries | None:
+        self.series_update_calls.append(
+            {
+                "telegram_id": telegram_id,
+                "series_id": series_id,
+                "starts_at": starts_at,
+                "title": title,
+                "reminder_offset_minutes": reminder_offset_minutes,
+            }
+        )
+        if self._fail:
+            raise RuntimeError("db boom")
+        starts = starts_at if starts_at is not None else FOUND_SERIES[0].starts_at
+        offset = 0 if reminder_offset_minutes is None else reminder_offset_minutes
+        return UpdatedSeries(
+            series_id=series_id,
+            title=title or FOUND_SERIES[0].title,
+            offset_minutes=offset,
+            next_starts_at=starts,
+            next_fire_at=starts - timedelta(minutes=offset),
+        )
+
     async def delete_event(self, *, telegram_id: int, event_id: int) -> DeletedEvent | None:
         self.delete_calls.append({"telegram_id": telegram_id, "event_id": event_id})
         if self._fail:
@@ -152,6 +207,14 @@ class FakeTools:
         return DeletedEvent(
             event_id=event_id, title=FOUND_ONE.title, starts_at=FOUND_ONE.starts_at
         )
+
+    async def deactivate_series(self, *, telegram_id: int, series_id: int) -> bool:
+        self.deactivate_calls.append(
+            {"telegram_id": telegram_id, "series_id": series_id}
+        )
+        if self._fail:
+            raise RuntimeError("db boom")
+        return True
 
 
 def _route(node: str, confidence: float | None = None) -> Route:
@@ -237,6 +300,62 @@ async def test_save_error_gets_template():
     assert result["reply"] == TEMPLATE_SAVE_ERROR
 
 
+def _recurrence_fields(freq, interval=1, title="Стендап"):
+    return {
+        "title": title,
+        "reminder_offset_minutes": None,
+        "recurrence": {"freq": freq, "interval": interval},
+    }
+
+
+async def test_create_passes_recurrence_to_tools():
+    tools = FakeTools()
+    graph = _graph(
+        _route(NODE_CREATE_EVENT), llm=FakeLlm(fields=_recurrence_fields("weekly")),
+        tools=tools,
+    )
+    await graph.ainvoke({"message": "стендап каждый понедельник в 10:00", "chat_id": 42})
+    assert tools.calls[0]["recurrence"] == ("weekly", 1)
+
+
+async def test_create_without_recurrence_passes_none():
+    tools = FakeTools()
+    graph = _graph(_route(NODE_CREATE_EVENT), tools=tools)
+    await graph.ainvoke({"message": EXAMPLE, "chat_id": 42})
+    assert tools.calls[0]["recurrence"] is None
+
+
+async def test_unknown_freq_creates_single_event():
+    tools = FakeTools()
+    graph = _graph(
+        _route(NODE_CREATE_EVENT),
+        llm=FakeLlm(fields=_recurrence_fields("monthly")),
+        tools=tools,
+    )
+    await graph.ainvoke({"message": "встреча в первый понедельник месяца", "chat_id": 42})
+    assert tools.calls[0]["recurrence"] is None
+
+
+async def test_weekend_anchor_shows_first_occurrence(monkeypatch):
+    """«По будням» с субботним якорём: в ответе и в инструменте — понедельник."""
+    import calendar_assistant.graph.nodes as nodes_module
+
+    saturday = datetime(2026, 10, 3, 12, 0, tzinfo=UTC)
+    monkeypatch.setattr(nodes_module, "extract_event_datetime", lambda message: saturday)
+    tools = FakeTools()
+    graph = _graph(
+        _route(NODE_CREATE_EVENT),
+        llm=FakeLlm(fields=_recurrence_fields("weekdays")),
+        tools=tools,
+    )
+    result = await graph.ainvoke({"message": "поставь по будням в 10:00", "chat_id": 42})
+    passed = tools.calls[0]["starts_at"]
+    assert passed.astimezone(get_localzone()).weekday() == 0
+    assert result["starts_at"] == passed
+    assert result["reply"].startswith("Создал: «Стендап» — 05.10.2026")
+    assert "03.10.2026" not in result["reply"]
+
+
 async def test_read_single_event_listed():
     graph = _graph(_route(NODE_READ_EVENTS))
     result = await graph.ainvoke({"message": "что у меня завтра", "chat_id": 42})
@@ -259,6 +378,73 @@ async def test_read_many_candidates_numbered():
     assert "2) «Встреча с Петей»" in result["reply"]
 
 
+async def test_read_groups_series_occurrences_into_one_line():
+    """Без дня Серия — одной строкой: ритм и следующее Вхождение, без дублей."""
+    graph = _graph(_route(NODE_READ_EVENTS), tools=FakeTools(found=FOUND_SERIES))
+    result = await graph.ainvoke({"message": "что у меня", "chat_id": 42})
+    local = FOUND_SERIES[0].starts_at.astimezone(get_localzone())
+    line = (
+        f"1) «Стендап» — каждый понедельник в {local.strftime('%H:%M')} "
+        f"(след. {local.strftime('%d.%m')}), напоминание за 15 мин"
+    )
+    assert line in result["reply"]
+    assert "2) «Встреча с Иваном»" in result["reply"]
+    assert result["reply"].count("\n") == 2
+
+
+async def test_read_with_day_keeps_occurrences_separate():
+    """Явный день — обычные строки с датой: «следующее» тут ни при чём."""
+    graph = _graph(_route(NODE_READ_EVENTS), tools=FakeTools(found=FOUND_SERIES))
+    result = await graph.ainvoke({"message": "покажи 05.10.2026", "chat_id": 42})
+    assert "каждый понедельник" not in result["reply"]
+    assert result["reply"].count("\n") == 3
+    assert "05.10.2026" in result["reply"]
+    assert "12.10.2026" in result["reply"]
+
+
+class TestSeriesPattern:
+    MONDAY = datetime(2026, 10, 5, 12, 0, tzinfo=UTC)
+
+    def test_weekly_uses_russian_case_agreement(self):
+        phrases = (
+            "каждый понедельник",
+            "каждый вторник",
+            "каждую среду",
+            "каждый четверг",
+            "каждую пятницу",
+            "каждую субботу",
+            "каждое воскресенье",
+        )
+        ref = SeriesRef(series_id=1, freq="weekly", interval=1)
+        for i, phrase in enumerate(phrases):
+            day = self.MONDAY + timedelta(days=i)
+            assert _series_pattern(ref, day) == phrase
+
+    def test_daily_phrases(self):
+        assert (
+            _series_pattern(SeriesRef(1, "daily", 1), self.MONDAY) == "каждый день"
+        )
+        assert _series_pattern(SeriesRef(1, "daily", 2), self.MONDAY) == "раз в 2 дня"
+        assert _series_pattern(SeriesRef(1, "daily", 5), self.MONDAY) == "раз в 5 дней"
+
+    def test_weekdays_phrase(self):
+        assert _series_pattern(SeriesRef(1, "weekdays", 1), self.MONDAY) == "по будням"
+        assert (
+            _series_pattern(SeriesRef(1, "weekdays", 2), self.MONDAY)
+            == "по будням раз в 2 дня"
+        )
+
+    def test_weekly_with_interval_keeps_weekday(self):
+        assert (
+            _series_pattern(SeriesRef(1, "weekly", 2), self.MONDAY)
+            == "каждые 2 недели по понедельникам"
+        )
+        assert (
+            _series_pattern(SeriesRef(1, "weekly", 5), self.MONDAY)
+            == "каждые 5 недель по понедельникам"
+        )
+
+
 async def test_read_passes_day_and_reference_to_tools():
     llm = FakeLlm(fields={"reference": "стоматолог"})
     tools = FakeTools()
@@ -270,19 +456,24 @@ async def test_read_passes_day_and_reference_to_tools():
     assert call["reference"] == "стоматолог"
 
 
-async def test_update_moves_event_and_keeps_time_without_explicit_time():
+async def test_update_moves_event_and_keeps_time_without_explicit_time(monkeypatch):
+    """«на завтра» без времени — время суток остаётся прежним (в локальном кадре)."""
+    import calendar_assistant.graph.nodes as nodes_module
+
+    tomorrow = datetime(2026, 10, 26, 12, 0, tzinfo=UTC)
+    monkeypatch.setattr(nodes_module, "extract_event_datetime", lambda message: tomorrow)
     llm = FakeLlm(fields=UPDATE_FIELDS)
     tools = FakeTools()
     graph = _graph(_route(NODE_UPDATE_EVENT), llm=llm, tools=tools)
     message = "перенести встречу на завтра"
     result = await graph.ainvoke({"message": message, "chat_id": 42})
     call = tools.update_calls[0]
-    expected = extract_event_datetime(message)
-    prev = FOUND_ONE.starts_at
     assert call["event_id"] == FOUND_ONE.event_id
-    assert call["starts_at"] == expected.replace(
-        hour=prev.hour, minute=prev.minute, second=prev.second, microsecond=0
-    )
+    got = call["starts_at"].astimezone(get_localzone())
+    prev_local = FOUND_ONE.starts_at.astimezone(get_localzone())
+    tomorrow_local = tomorrow.astimezone(get_localzone())
+    assert got.date() == tomorrow_local.date()
+    assert (got.hour, got.minute) == (prev_local.hour, prev_local.minute)
     assert result["reply"].startswith("Изменил: «Встреча с Иваном»")
 
 
@@ -342,6 +533,80 @@ async def test_update_save_error_template():
     graph = _graph(_route(NODE_UPDATE_EVENT), llm=llm, tools=FakeTools(fail=True))
     result = await graph.ainvoke({"message": "перенести встречу на завтра", "chat_id": 42})
     assert result["reply"] == TEMPLATE_UPDATE_ERROR
+
+
+class TestUpdateSeries:
+    async def test_date_move_shifts_whole_series(self):
+        llm = FakeLlm(fields=UPDATE_FIELDS)
+        tools = FakeTools(found=FOUND_SERIES[:2])
+        graph = _graph(_route(NODE_UPDATE_EVENT), llm=llm, tools=tools)
+        message = "перенести стендап на пятницу"
+        result = await graph.ainvoke({"message": message, "chat_id": 42})
+        assert tools.update_calls == []
+        call = tools.series_update_calls[0]
+        assert call["series_id"] == SERIES_WEEKLY.series_id
+        local = get_localzone()
+        moved = call["starts_at"].astimezone(local)
+        prev_local = FOUND_SERIES[0].starts_at.astimezone(local)
+        assert moved.weekday() == 4  # якорь уехал на пятницу
+        assert moved.hour == prev_local.hour  # время суток удержано
+        assert result["reply"].startswith("Изменил серию: «Стендап»")
+        assert "след." in result["reply"]
+
+    async def test_single_occurrence_still_edits_the_series(self):
+        """Одиночный Кандидат-Вхождение — не повод править строку events."""
+        llm = FakeLlm(fields=UPDATE_FIELDS)
+        tools = FakeTools(found=[FOUND_SERIES[0]])
+        graph = _graph(_route(NODE_UPDATE_EVENT), llm=llm, tools=tools)
+        result = await graph.ainvoke(
+            {"message": "перенести стендап на завтра", "chat_id": 42}
+        )
+        assert tools.update_calls == []
+        assert len(tools.series_update_calls) == 1
+        assert tools.series_update_calls[0]["series_id"] == SERIES_WEEKLY.series_id
+        assert result["reply"].startswith("Изменил серию:")
+
+    async def test_title_only_edit_keeps_dates(self):
+        llm = FakeLlm(fields={"reference": "стендап", "new_title": "Дейли",
+                              "reminder_offset_minutes": None})
+        tools = FakeTools(found=FOUND_SERIES[:2])
+        graph = _graph(_route(NODE_UPDATE_EVENT), llm=llm, tools=tools)
+        result = await graph.ainvoke({"message": "переименуй стендап", "chat_id": 42})
+        call = tools.series_update_calls[0]
+        assert call["title"] == "Дейли"
+        assert call["starts_at"] is None
+        assert result["reply"].startswith("Изменил серию: «Дейли»")
+
+    async def test_mixed_candidates_still_ask(self):
+        llm = FakeLlm(fields=UPDATE_FIELDS)
+        tools = FakeTools(found=FOUND_SERIES)
+        graph = _graph(_route(NODE_UPDATE_EVENT), llm=llm, tools=tools)
+        result = await graph.ainvoke(
+            {"message": "перенести стендап на пятницу", "chat_id": 42}
+        )
+        assert result["reply"].startswith(TEMPLATE_AMBIGUOUS)
+        # серия свёрнута в одну строку, обычное событие — второй
+        assert "1) «Стендап» — каждый понедельник" in result["reply"]
+        assert "2) «Встреча с Иваном» — 05.10.2026 15:00" in result["reply"]
+        assert tools.update_calls == [] and tools.series_update_calls == []
+
+    async def test_nothing_to_change_template(self):
+        llm = FakeLlm(fields={"reference": "стендап", "new_title": None,
+                              "reminder_offset_minutes": None})
+        tools = FakeTools(found=FOUND_SERIES[:2])
+        graph = _graph(_route(NODE_UPDATE_EVENT), llm=llm, tools=tools)
+        result = await graph.ainvoke({"message": "перенести стендап", "chat_id": 42})
+        assert result["reply"] == TEMPLATE_UPDATE_UNCLEAR
+        assert tools.series_update_calls == []
+
+    async def test_save_error_template(self):
+        llm = FakeLlm(fields=UPDATE_FIELDS)
+        tools = FakeTools(fail=True, found=FOUND_SERIES[:2])
+        graph = _graph(_route(NODE_UPDATE_EVENT), llm=llm, tools=tools)
+        result = await graph.ainvoke(
+            {"message": "перенести стендап на пятницу", "chat_id": 42}
+        )
+        assert result["reply"] == TEMPLATE_UPDATE_ERROR
 
 
 class TestKeepTimeOfDay:
@@ -463,3 +728,107 @@ async def test_delete_save_error_template():
     graph = _graph(_route(NODE_DELETE_EVENT), tools=FakeTools(fail=True))
     result = await graph.ainvoke({"message": "отмени встречу", "chat_id": 42})
     assert result["reply"] == TEMPLATE_DELETE_ERROR
+
+
+class TestDeleteSeries:
+    async def test_confirm_list_shows_series_as_one_line(self):
+        tools = FakeTools(found=FOUND_SERIES[:2])
+        graph = _graph(_route(NODE_DELETE_EVENT), tools=tools)
+        result = await graph.ainvoke({"message": "отмени стендап", "chat_id": 42})
+        assert result["reply"].startswith(TEMPLATE_DELETE_CANDIDATES)
+        assert "«Стендап» — каждый понедельник" in result["reply"]
+        assert "05.10.2026" not in result["reply"]
+        assert result["reply"].endswith(TEMPLATE_DELETE_CONFIRM)
+        assert tools.delete_calls == [] and tools.deactivate_calls == []
+
+    async def test_confirmed_gases_series_and_deletes_occurrences(self):
+        tools = FakeTools(found=FOUND_SERIES[:2])
+        router = FakeRouter(_route(NODE_DELETE_EVENT))
+        graph = _graph(_route(NODE_DELETE_EVENT), tools=tools, router=router)
+        await graph.ainvoke({"message": "отмени стендап", "chat_id": 42})
+        result = await graph.ainvoke({"message": "да", "chat_id": 42})
+        assert tools.deactivate_calls == [
+            {"telegram_id": 42, "series_id": SERIES_WEEKLY.series_id}
+        ]
+        assert tools.delete_calls == [
+            {"telegram_id": 42, "event_id": FOUND_SERIES[0].event_id},
+            {"telegram_id": 42, "event_id": FOUND_SERIES[1].event_id},
+        ]
+        assert result["reply"].startswith("Отменил серию: «Стендап» — каждый понедельник")
+
+    async def test_single_occurrence_without_day_gases_series(self):
+        tools = FakeTools(found=[FOUND_SERIES[0]])
+        graph = _graph(_route(NODE_DELETE_EVENT), tools=tools)
+        result = await graph.ainvoke({"message": "отмени стендап", "chat_id": 42})
+        assert tools.deactivate_calls == [
+            {"telegram_id": 42, "series_id": SERIES_WEEKLY.series_id}
+        ]
+        assert len(tools.delete_calls) == 1
+        assert result["reply"].startswith("Отменил серию: «Стендап»")
+
+    async def test_explicit_day_deletes_one_occurrence_only(self):
+        tools = FakeTools(found=[FOUND_SERIES[0]])
+        graph = _graph(_route(NODE_DELETE_EVENT), tools=tools)
+        result = await graph.ainvoke(
+            {"message": "отмени стендап 05.10.2026", "chat_id": 42}
+        )
+        assert tools.deactivate_calls == []
+        assert len(tools.delete_calls) == 1
+        assert result["reply"].startswith("Отменил: ")
+
+    async def test_explicit_day_keeps_series_alive_after_confirm(self):
+        tools = FakeTools(found=[FOUND_SERIES[0], FOUND_ONE])
+        router = FakeRouter(_route(NODE_DELETE_EVENT))
+        graph = _graph(_route(NODE_DELETE_EVENT), tools=tools, router=router)
+        await graph.ainvoke({"message": "отмени всё 05.10.2026", "chat_id": 42})
+        result = await graph.ainvoke({"message": "да", "chat_id": 42})
+        assert tools.deactivate_calls == []
+        assert len(tools.delete_calls) == 2
+        assert result["reply"].startswith("Отменил 2 события:")
+
+    async def test_confirmed_selection_reports_series_not_occurrences(self):
+        """После «да» серии — по одной строке, а не каждым Вхождением."""
+        tools = FakeTools(found=FOUND_SERIES[:2])
+        router = FakeRouter(_route(NODE_DELETE_EVENT))
+        graph = _graph(_route(NODE_DELETE_EVENT), tools=tools, router=router)
+        await graph.ainvoke({"message": "отмени стендап", "chat_id": 42})
+        result = await graph.ainvoke({"message": "да", "chat_id": 42})
+        assert result["reply"].startswith("Отменил серию: «Стендап» — каждый понедельник")
+        assert "12.10.2026" not in result["reply"]
+
+    async def test_confirmed_mixed_selection_counts_series_and_events(self):
+        """Серия и обычное Событие в одной выборке: обе строки, счёт по типам."""
+        other_series = SeriesRef(series_id=8, freq="weekly", interval=1)
+        found = [
+            FOUND_SERIES[0],
+            FOUND_SERIES[1],
+            FoundEvent(
+                event_id=3,
+                title="Встреча с Петей",
+                starts_at=datetime(2026, 10, 7, 9, 0, tzinfo=UTC),
+                reminder_offset_minutes=None,
+                series=other_series,
+            ),
+        ]
+        tools = FakeTools(found=found)
+        router = FakeRouter(_route(NODE_DELETE_EVENT))
+        graph = _graph(_route(NODE_DELETE_EVENT), tools=tools, router=router)
+        await graph.ainvoke({"message": "отмени всё", "chat_id": 42})
+        result = await graph.ainvoke({"message": "да", "chat_id": 42})
+        assert result["reply"].startswith("Отменил 2 серии:")
+        assert "«Стендап» — каждый понедельник" in result["reply"]
+        assert "«Встреча с Петей»" in result["reply"]
+        assert "05.10.2026" not in result["reply"]
+
+    async def test_update_candidates_collapse_series(self):
+        """Список Кандидатов в Правке: серия — одной строкой, а не всеми Вхождениями."""
+        llm = FakeLlm(fields=UPDATE_FIELDS)
+        tools = FakeTools(found=FOUND_SERIES)
+        graph = _graph(_route(NODE_UPDATE_EVENT), llm=llm, tools=tools)
+        result = await graph.ainvoke(
+            {"message": "перенести стендап на пятницу", "chat_id": 42}
+        )
+        assert result["reply"].startswith(TEMPLATE_AMBIGUOUS)
+        assert "«Стендап» — каждый понедельник" in result["reply"]
+        assert "12.10.2026" not in result["reply"]
+        assert tools.update_calls == [] and tools.series_update_calls == []
