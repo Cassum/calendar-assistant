@@ -135,3 +135,15 @@ def test_absolute_date_in_past_is_not_shifted():
         "покажи 30.09.2026 22:13", now=datetime(2026, 10, 2, 0, 10)
     )
     assert got == _expect(datetime(2026, 9, 30, 22, 13))
+
+
+def test_raz_v_days_not_mangled_to_clock():
+    # регресс: «раз в 2 дня» меридианный regex переписывал в «раз в 02:00»
+    got = extract_event_datetime("тренировка раз в 2 дня в 19:00", now=BASE)
+    assert got == _expect(datetime(2026, 10, 2, 19, 0))
+
+
+def test_raz_v_hours_not_mangled_to_clock():
+    # регресс: «раз в 2 часа» часовой regex переписывал в «раз в 02:00»
+    got = extract_event_datetime("тренировка раз в 2 часа в 19:00", now=BASE)
+    assert got == _expect(datetime(2026, 9, 30, 19, 0))
