@@ -13,6 +13,7 @@ from calendar_assistant.db.models import (
     STATUS_SENT,
     Event,
     Reminder,
+    Series,
     User,
 )
 
@@ -85,6 +86,7 @@ async def create_event(
     title: str,
     starts_at: datetime,
     reminder_offset_minutes: int | None = None,
+    series_id: int | None = None,
 ) -> int:
     async with factory() as session:
         event = Event(
@@ -92,6 +94,7 @@ async def create_event(
             title=title,
             starts_at=to_utc(starts_at),
             reminder_offset_minutes=reminder_offset_minutes,
+            series_id=series_id,
         )
         session.add(event)
         await session.commit()
@@ -282,3 +285,159 @@ async def delete_event(
         await session.delete(event)
         await session.commit()
         return True
+
+
+async def list_series(
+    factory: SessionFactory,
+    *,
+    owner_telegram_id: int,
+    active_only: bool = True,
+) -> list[Series]:
+    """Серии владельца; по умолчанию только активные — их и нарезаем."""
+    stmt = select(Series).where(Series.owner_telegram_id == owner_telegram_id)
+    if active_only:
+        stmt = stmt.where(Series.active.is_(True))
+    stmt = stmt.order_by(Series.id)
+    async with factory() as session:
+        return list((await session.execute(stmt)).scalars())
+
+
+async def get_series(
+    factory: SessionFactory,
+    *,
+    owner_telegram_id: int,
+    series_id: int,
+) -> Series | None:
+    """Одна Серия владельца; чужая не отдаётся."""
+    stmt = select(Series).where(
+        Series.id == series_id, Series.owner_telegram_id == owner_telegram_id
+    )
+    async with factory() as session:
+        return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def create_series(
+    factory: SessionFactory,
+    *,
+    owner_telegram_id: int,
+    title: str,
+    freq: str,
+    interval: int,
+    anchor_starts_at: datetime,
+    materialized_until: datetime,
+    reminder_offset_minutes: int | None = None,
+    active: bool = True,
+) -> int:
+    async with factory() as session:
+        series = Series(
+            owner_telegram_id=owner_telegram_id,
+            title=title,
+            reminder_offset_minutes=reminder_offset_minutes,
+            freq=freq,
+            interval=interval,
+            anchor_starts_at=to_utc(anchor_starts_at),
+            active=active,
+            materialized_until=to_utc(materialized_until),
+        )
+        session.add(series)
+        await session.commit()
+        return series.id
+
+
+async def set_series_active(
+    factory: SessionFactory,
+    *,
+    owner_telegram_id: int,
+    series_id: int,
+    active: bool,
+) -> bool:
+    """Погасить/воскресить Серию; чужая → False."""
+    async with factory() as session:
+        result = await session.execute(
+            update(Series)
+            .where(Series.id == series_id, Series.owner_telegram_id == owner_telegram_id)
+            .values(active=active)
+        )
+        await session.commit()
+        return result.rowcount > 0
+
+
+async def materialize_series(
+    factory: SessionFactory,
+    *,
+    series_id: int,
+    owner_telegram_id: int,
+    title: str,
+    reminder_offset_minutes: int | None,
+    occurrences: list[tuple[datetime, datetime]],
+    materialized_until: datetime,
+) -> int:
+    """Дозакладка Вхождений Серии одним коммитом: События + Напоминания + горизонт.
+
+    occurrences — пары (начало, напоминание); пустой список двигает только
+    горизонт (догенерировать нечего).
+    """
+    async with factory() as session:
+        for starts_at, fire_at in occurrences:
+            event = Event(
+                owner_telegram_id=owner_telegram_id,
+                title=title,
+                starts_at=to_utc(starts_at),
+                reminder_offset_minutes=reminder_offset_minutes,
+                series_id=series_id,
+            )
+            session.add(event)
+            await session.flush()
+            session.add(Reminder(event_id=event.id, fire_at=to_utc(fire_at)))
+        series = await session.get(Series, series_id)
+        if series is not None and series.owner_telegram_id == owner_telegram_id:
+            series.materialized_until = to_utc(materialized_until)
+        await session.commit()
+    return len(occurrences)
+
+
+async def replace_series_occurrences(
+    factory: SessionFactory,
+    *,
+    series_id: int,
+    owner_telegram_id: int,
+    since: datetime,
+    title: str,
+    reminder_offset_minutes: int | None,
+    anchor_starts_at: datetime,
+    materialized_until: datetime,
+    occurrences: list[tuple[datetime, datetime]],
+) -> bool:
+    """Правка Серии целиком: якорь/название/сдвиг переписаны, Вхождения заново.
+
+    Прошлое — история, его не трогаем: удаляются только начавшиеся строго
+    позже since (каскадом уходят Напоминания). Чужая/нет Серия → False.
+    """
+    async with factory() as session:
+        series = await session.get(Series, series_id)
+        if series is None or series.owner_telegram_id != owner_telegram_id:
+            return False
+        stmt = select(Event).where(
+            Event.series_id == series_id,
+            Event.owner_telegram_id == owner_telegram_id,
+            Event.starts_at > to_utc(since),
+        )
+        for event in (await session.execute(stmt)).scalars():
+            await session.delete(event)
+        series.title = title
+        series.reminder_offset_minutes = reminder_offset_minutes
+        series.anchor_starts_at = to_utc(anchor_starts_at)
+        series.materialized_until = to_utc(materialized_until)
+        for starts_at, fire_at in occurrences:
+            event = Event(
+                owner_telegram_id=owner_telegram_id,
+                title=title,
+                starts_at=to_utc(starts_at),
+                reminder_offset_minutes=reminder_offset_minutes,
+                series_id=series_id,
+            )
+            session.add(event)
+            await session.flush()
+            session.add(Reminder(event_id=event.id, fire_at=to_utc(fire_at)))
+        await session.commit()
+    return True
