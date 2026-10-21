@@ -237,6 +237,24 @@ def test_duration_minutes_reads_through_phrase():
     assert duration_minutes("кофе с коллегой") is None
 
 
+def test_duration_minutes_reads_word_forms():
+    # «через полчаса» — тоже длительность (время события), а не сдвиг
+    assert duration_minutes("кофе через полчаса") == 30
+    assert duration_minutes("встреча через час") == 60
+    assert duration_minutes("встреча через сутки") == 1440
+
+
+def test_through_phrase_is_not_a_reminder_shift():
+    assert explicit_offset_minutes("кофе через полчаса") is None
+    assert sanitize_offset("кофе через полчаса", 30) is None
+    assert sanitize_offset("кофе через полчаса", 60) is None
+
+
+def test_explicit_shift_survives_through_phrase():
+    # «через 30 минут» + явный «напомни за 10 минут» — сдвиг остаётся
+    assert sanitize_offset("через 30 минут кофе, напомни за 10 минут", 10) == 10
+
+
 def test_offset_equal_to_duration_is_not_a_reminder_shift():
     assert sanitize_offset("Через 30 минут кофе с коллегой", 30) is None
     assert sanitize_offset("через 2 часа встреча", 120) is None

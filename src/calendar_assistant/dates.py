@@ -84,9 +84,11 @@ _DAY_OF_MONTH_RE = re.compile(r"(?<!\d)(\d{1,2})\s*-?\s*го\s+числа\b", re
 
 # «через N …» — длительность: время СОБЫТИЯ относительно «сейчас»
 _DURATION_RE = re.compile(r"^через\s+\d", re.IGNORECASE)
-# «через 30 минут» / «через 2 часа» — та же длительность, но в записи реплики
+# «через 30 минут» / «через 2 часа» / «через полчаса» — та же длительность, но
+# в записи реплики: это ВРЕМЯ СОБЫТИЯ, а не сдвиг Напоминания
 _THROUGH_RE = re.compile(
-    r"через\s+(\d+)\s*(минут\w*|час\w*|дн\w*|недел\w*)", re.IGNORECASE
+    r"через\s+(?:(\d+)\s*)?(минут\w*|час\w*|дн\w*|недел\w*|полчаса|сутки|месяц\w*|год\w*)",
+    re.IGNORECASE,
 )
 # явная просьба о напоминании — такой сдвиг сдвигом и остаётся
 _REMINDER_HINT_RE = re.compile(
@@ -163,11 +165,14 @@ def _plural(n: int, one: str, few: str, many: str) -> str:
 
 
 def duration_minutes(text: str) -> int | None:
-    """«через 30 минут» → 30: это ВРЕМЯ СОБЫТИЯ, а не сдвиг Напоминания."""
+    """«через 30 минут» → 30: это ВРЕМЯ СОБЫТИЯ, а не сдвиг Напоминания.
+
+    Словами тоже: «через полчаса» → 30, «через час» → 60, «через сутки» → 1440.
+    """
     m = _THROUGH_RE.search(text)
     if m is None:
         return None
-    count = int(m.group(1))
+    count = int(m.group(1)) if m.group(1) else 1
     unit = m.group(2).lower()
     if unit.startswith("минут"):
         return count
@@ -177,6 +182,14 @@ def duration_minutes(text: str) -> int | None:
         return count * 1440
     if unit.startswith("недел"):
         return count * 7 * 1440
+    if unit.startswith("полчаса"):
+        return 30
+    if unit.startswith("сутки"):
+        return 1440
+    if unit.startswith("месяц"):
+        return count * 30 * 1440
+    if unit.startswith("год"):
+        return count * 365 * 1440
     return None
 
 
@@ -207,15 +220,15 @@ def explicit_offset_minutes(text: str) -> int | None:
 def sanitize_offset(message: str, offset: int | None) -> int | None:
     """Сдвиг Напоминания из разбора LLM — с очисткой от подмены.
 
-    «через 30 минут» — время события; если разбор спутал его со сдвигом,
-    такой сдвиг отбрасываем. Явное «напомни за N» — сдвиг, его не трогаем.
+    «через 30 минут» — время события; сдвига в реплике нет, значит и напоминание
+    не должно отстоять от события (спутать «через» и «за» не даём). Явное
+    «напомни за N» — сдвиг, его не трогаем.
     """
     if offset is None or offset <= 0:
         return offset
     if _REMINDER_HINT_RE.search(message):
         return offset
-    through = duration_minutes(message)
-    if through is not None and through == offset:
+    if duration_minutes(message) is not None:
         return None
     return offset
 
