@@ -38,6 +38,7 @@ from calendar_assistant.graph import (
 from calendar_assistant.llm import LLMClient
 from calendar_assistant.logs import get_logger, setup_logging
 from calendar_assistant.router import make_router
+from calendar_assistant.series import parse_recurrence
 
 log = get_logger(__name__)
 
@@ -81,6 +82,7 @@ class SeedEvent(BaseModel):
     weekday: int | None = None  # 0 = понедельник; строго следующее вхождение (в свой день +7)
     time: str | None = None  # HH:MM вместе с day_offset/weekday
     offset_minutes: int | None = None
+    recurrence: dict | None = None  # {"freq": "weekly", "interval": 1} — сажаем Серию
 
 
 class ExpectedEvent(BaseModel):
@@ -96,11 +98,27 @@ class ExpectedEvent(BaseModel):
     no_offset: bool = False  # смещения нет → эффективное == дефолт конфига
 
 
+class SeriesExpect(BaseModel):
+    """Ожидания Серии: ритм, время и число Вхождений; None-поля — не проверяются."""
+
+    title: str | None = None
+    freq: str | None = None  # daily | weekly | weekdays
+    interval: int | None = None
+    weekday: int | None = None  # 0 = понедельник; день всех Вхождений (у weekdays не задаётся)
+    time: str | None = None  # HH:MM — время всех Вхождений
+    active: bool | None = None
+    occurrences: int | None = None  # точное число Вхождений в БД
+    min_occurrences: int | None = None  # не меньше (горизонт ленивой нарезки — 4 недели)
+    offset_minutes: int | None = None  # эффективное смещение Напоминания у Вхождений
+    no_offset: bool = False
+
+
 class Expect(BaseModel):
     """Ожидания кейса; метрика интента (node) — справочная, её гейт в фазе 3."""
 
     node: str | None = None
     events: list[ExpectedEvent] | None = None
+    series: SeriesExpect | None = None
     reply_template: str | None = None  # имя константы TEMPLATE_* из graph
     reply_contains: str | None = None
 
@@ -109,6 +127,12 @@ class Expect(BaseModel):
         if self.reply_template is not None and self.reply_template not in _REPLY_TEMPLATES:
             known = ", ".join(sorted(_REPLY_TEMPLATES))
             raise ValueError(f'неизвестный reply_template "{self.reply_template}", есть: {known}')
+        return self
+
+    @model_validator(mode="after")
+    def _events_xor_series(self) -> Expect:
+        if self.events is not None and self.series is not None:
+            raise ValueError('кейс не может ждать одновременно "events" и "series"')
         return self
 
 
@@ -191,6 +215,10 @@ class ActualEvent:
     title: str
     starts_at: datetime  # aware UTC
     offset_minutes: int | None  # override из БД (None → дефолт конфига)
+    series_id: int | None = None  # Вхождение Серии; None → одиночное Событие
+    series_freq: str | None = None
+    series_interval: int | None = None
+    series_active: bool | None = None
 
 
 @dataclass
@@ -392,6 +420,90 @@ def _match_events(
     return problems, count_ok, dt_fail == 0, slots_fail == 0
 
 
+def _match_series(
+    exp: SeriesExpect,
+    actual: list[ActualEvent],
+    *,
+    now_local: datetime,
+    default_offset: int,
+) -> tuple[list[str], bool, bool, bool, bool]:
+    """Сверка Серии: ритм/время/число Вхождений.
+
+    Возвращает (проблемы, дата/время сошлось, слоты сошлись, проверялись ли даты,
+    проверялись ли слоты). Даты — ось критики фазы 2 (день недели, время);
+    ритм и состав Вхождений — ось слотов.
+    """
+    problems: list[str] = []
+    group = [
+        a
+        for a in actual
+        if a.series_id is not None
+        and (exp.title is None or _title_matches(exp.title, a.title))
+    ]
+    dt_checked = exp.weekday is not None or exp.time is not None
+    slots_checked = any(
+        (
+            exp.title,
+            exp.freq,
+            exp.interval,
+            exp.active,
+            exp.occurrences,
+            exp.min_occurrences,
+            exp.offset_minutes is not None,
+            exp.no_offset,
+        )
+    )
+    if not group:
+        problems.append(f"Вхождений Серии не найдено: {exp.model_dump(exclude_none=True)}")
+        return problems, not dt_checked, not slots_checked, dt_checked, slots_checked
+    dt_fail = 0
+    slots_fail = 0
+    ids = {a.series_id for a in group}
+    if len(ids) > 1:
+        slots_fail += 1
+        problems.append(f"Вхождения разошлись по Сериям: {sorted(i for i in ids if i is not None)}")
+    ref = group[0]
+    if exp.freq is not None and ref.series_freq != exp.freq:
+        slots_fail += 1
+        problems.append(f"частота {ref.series_freq!r}, ожидалась {exp.freq!r}")
+    if exp.interval is not None and ref.series_interval != exp.interval:
+        slots_fail += 1
+        problems.append(f"шаг {ref.series_interval!r}, ожидался {exp.interval!r}")
+    if exp.active is not None and ref.series_active is not exp.active:
+        slots_fail += 1
+        problems.append(f"active={ref.series_active!r}, ожидался {exp.active!r}")
+    local_tz = now_local.tzinfo
+    weekdays = {a.starts_at.astimezone(local_tz).weekday() for a in group}
+    if exp.weekday is not None and weekdays != {exp.weekday}:
+        dt_fail += 1
+        problems.append(f"дни недели Вхождений {sorted(weekdays)}, ожидался {exp.weekday}")
+    times = {a.starts_at.astimezone(local_tz).strftime("%H:%M") for a in group}
+    if exp.time is not None and times != {exp.time}:
+        dt_fail += 1
+        problems.append(f"время Вхождений {sorted(times)}, ожидалось {exp.time}")
+    if exp.occurrences is not None and len(group) != exp.occurrences:
+        slots_fail += 1
+        problems.append(f"Вхождений {len(group)}, ожидалось {exp.occurrences}")
+    if exp.min_occurrences is not None and len(group) < exp.min_occurrences:
+        slots_fail += 1
+        problems.append(f"Вхождений {len(group)}, ожидалось не меньше {exp.min_occurrences}")
+    for a in group:
+        if exp.title is not None and not _title_matches(exp.title, a.title):
+            slots_fail += 1
+            problems.append(f"заголовок «{a.title}», ожидался «{exp.title}»")
+            break
+        effective = default_offset if a.offset_minutes is None else a.offset_minutes
+        if exp.no_offset and effective != default_offset:
+            slots_fail += 1
+            problems.append(f"сдвиг {effective}, ожидался дефолт {default_offset}")
+            break
+        if exp.offset_minutes is not None and effective != exp.offset_minutes:
+            slots_fail += 1
+            problems.append(f"сдвиг {effective}, ожидался {exp.offset_minutes}")
+            break
+    return problems, dt_fail == 0, slots_fail == 0, dt_checked, slots_checked
+
+
 def _reply_matches(expect: Expect, reply: str) -> bool | None:
     """Проверка реплики; None — реплика в ожиданиях кейса не участвовала."""
     if expect.reply_template is not None:
@@ -429,7 +541,9 @@ def evaluate_case(
     slots_ok = True
 
     node = case.expect.node
-    if case.expect.events is not None:
+    if case.expect.series is not None:
+        mode = "series"
+    elif case.expect.events is not None:
         mode = "match"
     elif node == "delete_event":
         mode = "empty"  # Отмена без списка ожиданий = БД должна опустеть
@@ -438,7 +552,19 @@ def evaluate_case(
     else:
         mode = "skip"
 
-    if mode == "empty":
+    if mode == "series":
+        problems, dt_ok, slots_ok_axis, dt_checked_axis, slots_checked_axis = _match_series(
+            case.expect.series,
+            actual_events,
+            now_local=now_local,
+            default_offset=default_offset,
+        )
+        datetime_checked = dt_checked_axis
+        datetime_ok = dt_ok
+        slots_checked = slots_checked_axis
+        slots_ok = slots_ok_axis
+        failures.extend(problems)
+    elif mode == "empty":
         datetime_checked = slots_checked = False
         if actual_events:
             slots_checked = True
@@ -562,14 +688,27 @@ def _safe_filename(case_id: str) -> str:
 
 async def _load_actual_events(factory) -> list[ActualEvent]:
     rows = await repo.find_events(factory, owner_telegram_id=EVALS_CHAT_ID)
-    return [
-        ActualEvent(
-            title=row.title,
-            starts_at=repo.as_utc(row.starts_at),
-            offset_minutes=row.reminder_offset_minutes,
+    series = {
+        s.id: s
+        for s in await repo.list_series(
+            factory, owner_telegram_id=EVALS_CHAT_ID, active_only=False
         )
-        for row in rows
-    ]
+    }
+    actual: list[ActualEvent] = []
+    for row in rows:
+        s = series.get(row.series_id) if row.series_id is not None else None
+        actual.append(
+            ActualEvent(
+                title=row.title,
+                starts_at=repo.as_utc(row.starts_at),
+                offset_minutes=row.reminder_offset_minutes,
+                series_id=row.series_id,
+                series_freq=s.freq if s is not None else None,
+                series_interval=s.interval if s is not None else None,
+                series_active=s.active if s is not None else None,
+            )
+        )
+    return actual
 
 
 async def _run_case(
@@ -603,6 +742,7 @@ async def _run_case(
                 title=seed.title,
                 starts_at=seed_moment(seed, now_local),
                 reminder_offset_minutes=seed.offset_minutes,
+                recurrence=parse_recurrence(seed.recurrence),
             )
         state: dict = {}
         t0 = time.perf_counter()
