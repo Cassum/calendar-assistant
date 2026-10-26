@@ -680,24 +680,22 @@ def build_graph(
         if not found:
             log.info("delete_event.not_found", message=message)
             return {"reply": TEMPLATE_NOT_FOUND}
-        # Отмена нескольких Кандидатов разом — по Подтверждению и гасит Серии целиком:
-        # точечная отмена с явным днём гасит одно Вхождение
+        # Отмена гасит Серию целиком — точечной отмены Вхождения не бывает:
+        # иначе догенерация воскресила бы его заново
         mass = len(found) > 1
         series_ids = tuple(dict.fromkeys(e.series.series_id for e in found if e.series))
-        whole_series = mass or day is None
-        display = _collapse_series(found) if whole_series else found
+        display = _collapse_series(found)
         if mass:
             # выборка: показываем Кандидатов и ждём Подтверждения, не угадываем
             pending_deletes[chat_id] = PendingDelete(
                 event_ids=tuple(e.event_id for e in found),
-                # Серию гасим целиком — иначе догенерация воскресила бы Вхождения
-                series_ids=series_ids if whole_series else (),
+                series_ids=series_ids,
                 display=tuple(display),
             )
             log.info("delete_event.confirm_requested", chat_id=chat_id, count=len(found))
-            return {"reply": _confirm_reply(display, series_grouped=whole_series)}
+            return {"reply": _confirm_reply(display, series_grouped=True)}
         event = found[0]
-        series = event.series if whole_series else None
+        series = event.series
         try:
             deleted = await tools.delete_event(
                 telegram_id=chat_id, event_id=event.event_id

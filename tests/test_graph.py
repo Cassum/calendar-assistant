@@ -868,15 +868,18 @@ class TestDeleteSeries:
         assert len(tools.delete_calls) == 1
         assert result["reply"].startswith("Отменил серию: «Стендап»")
 
-    async def test_explicit_day_deletes_one_occurrence_only(self):
+    async def test_explicit_day_gases_series(self):
+        """Отмена с явным днём тоже гасит Серию целиком — точечной отмены не бывает."""
         tools = FakeTools(found=[FOUND_SERIES[0]])
         graph = _graph(_route(NODE_DELETE_EVENT), tools=tools)
         result = await graph.ainvoke(
             {"message": "отмени стендап 05.10.2026", "chat_id": 42}
         )
-        assert tools.cancel_calls == []
+        assert tools.cancel_calls == [
+            {"telegram_id": 42, "series_id": SERIES_WEEKLY.series_id}
+        ]
         assert len(tools.delete_calls) == 1
-        assert result["reply"].startswith("Отменил: ")
+        assert result["reply"].startswith("Отменил серию: «Стендап»")
 
     async def test_explicit_day_gases_series_in_mass_cancel(self):
         """Массовая Отмена гасит Серию целиком — иначе догенерация воскресит её."""
