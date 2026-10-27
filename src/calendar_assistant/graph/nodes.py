@@ -690,9 +690,11 @@ def build_graph(
             return {"reply": TEMPLATE_NOT_FOUND}
         # Отмена гасит Серию целиком — точечной отмены Вхождения не бывает:
         # иначе догенерация воскресила бы его заново
-        mass = len(found) > 1
-        series_ids = tuple(dict.fromkeys(e.series.series_id for e in found if e.series))
         display = _collapse_series(found)
+        # Кандидат считается по строкам после свёртки: Вхождения одной Серии —
+        # один Кандидат, спрашивать подтверждение в их числе не о чем
+        mass = len(display) > 1
+        series_ids = tuple(dict.fromkeys(e.series.series_id for e in found if e.series))
         if mass:
             # выборка: показываем Кандидатов и ждём Подтверждения, не угадываем
             pending_deletes[chat_id] = PendingDelete(
@@ -700,7 +702,7 @@ def build_graph(
                 series_ids=series_ids,
                 display=tuple(display),
             )
-            log.info("delete_event.confirm_requested", chat_id=chat_id, count=len(found))
+            log.info("delete_event.confirm_requested", chat_id=chat_id, count=len(display))
             return {"reply": _confirm_reply(display, series_grouped=True)}
         event = found[0]
         series = event.series
@@ -761,9 +763,6 @@ def build_graph(
             count=len(deleted),
             series=len(pending.series_ids),
         )
-        if len(pending.display) == 1 and pending.display[0].series is not None:
-            only = pending.display[0]
-            return {"reply": _deleted_series_reply(only.title, only.series, only.starts_at)}
         if pending.series_ids:
             # выборка без дня: гасили Серии — показываем их ритмом, а не Вхождениями
             return {"reply": _deleted_selection_reply(list(pending.display))}

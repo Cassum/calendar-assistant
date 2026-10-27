@@ -853,21 +853,35 @@ async def test_delete_save_error_template():
 
 
 class TestDeleteSeries:
-    async def test_confirm_list_shows_series_as_one_line(self):
+    async def test_one_series_many_occurrences_deletes_without_confirmation(self):
+        """Вхождения одной Серии — один Кандидат: подтверждение не спрашиваем."""
         tools = FakeTools(found=FOUND_SERIES[:2])
         graph = _graph(_route(NODE_DELETE_EVENT), tools=tools)
         result = await graph.ainvoke({"message": "отмени стендап", "chat_id": 42})
+        assert TEMPLATE_DELETE_CANDIDATES not in result["reply"]
+        assert tools.cancel_calls == [
+            {"telegram_id": 42, "series_id": SERIES_WEEKLY.series_id}
+        ]
+        assert tools.delete_calls == [
+            {"telegram_id": 42, "event_id": FOUND_SERIES[0].event_id}
+        ]
+        assert result["reply"].startswith("Отменил серию: «Стендап» — каждый понедельник")
+
+    async def test_confirm_list_shows_series_as_one_line(self):
+        tools = FakeTools(found=FOUND_SERIES)
+        graph = _graph(_route(NODE_DELETE_EVENT), tools=tools)
+        result = await graph.ainvoke({"message": "отмени всё", "chat_id": 42})
         assert result["reply"].startswith(TEMPLATE_DELETE_CANDIDATES)
         assert "«Стендап» — каждый понедельник" in result["reply"]
-        assert "05.10.2026" not in result["reply"]
+        assert "12.10.2026" not in result["reply"]
         assert result["reply"].endswith(TEMPLATE_DELETE_CONFIRM)
         assert tools.delete_calls == [] and tools.cancel_calls == []
 
     async def test_confirmed_gases_series_and_deletes_occurrences(self):
-        tools = FakeTools(found=FOUND_SERIES[:2])
+        tools = FakeTools(found=FOUND_SERIES)
         router = FakeRouter(_route(NODE_DELETE_EVENT))
         graph = _graph(_route(NODE_DELETE_EVENT), tools=tools, router=router)
-        await graph.ainvoke({"message": "отмени стендап", "chat_id": 42})
+        await graph.ainvoke({"message": "отмени всё", "chat_id": 42})
         result = await graph.ainvoke({"message": "да", "chat_id": 42})
         assert tools.cancel_calls == [
             {"telegram_id": 42, "series_id": SERIES_WEEKLY.series_id}
@@ -875,8 +889,10 @@ class TestDeleteSeries:
         assert tools.delete_calls == [
             {"telegram_id": 42, "event_id": FOUND_SERIES[0].event_id},
             {"telegram_id": 42, "event_id": FOUND_SERIES[1].event_id},
+            {"telegram_id": 42, "event_id": FOUND_ONE.event_id},
         ]
-        assert result["reply"].startswith("Отменил серию: «Стендап» — каждый понедельник")
+        assert "«Стендап» — каждый понедельник" in result["reply"]
+        assert "«Встреча с Иваном»" in result["reply"]
 
     async def test_single_occurrence_without_day_gases_series(self):
         tools = FakeTools(found=[FOUND_SERIES[0]])
@@ -903,7 +919,7 @@ class TestDeleteSeries:
 
     async def test_explicit_day_gases_series_in_mass_cancel(self):
         """Массовая Отмена гасит Серию целиком — иначе догенерация воскресит её."""
-        tools = FakeTools(found=FOUND_SERIES[:2])
+        tools = FakeTools(found=FOUND_SERIES)
         router = FakeRouter(_route(NODE_DELETE_EVENT))
         graph = _graph(_route(NODE_DELETE_EVENT), tools=tools, router=router)
         await graph.ainvoke({"message": "отмени всё 05.10.2026", "chat_id": 42})
@@ -911,18 +927,31 @@ class TestDeleteSeries:
         assert tools.cancel_calls == [
             {"telegram_id": 42, "series_id": SERIES_WEEKLY.series_id}
         ]
-        assert len(tools.delete_calls) == 2
-        assert result["reply"].startswith("Отменил серию: «Стендап»")
+        assert len(tools.delete_calls) == 3
+        assert "«Стендап» — каждый понедельник" in result["reply"]
 
     async def test_confirmed_selection_reports_series_not_occurrences(self):
         """После «да» серии — по одной строке, а не каждым Вхождением."""
-        tools = FakeTools(found=FOUND_SERIES[:2])
+        other_series = SeriesRef(series_id=8, freq="daily", interval=2)
+        found = [
+            FOUND_SERIES[0],
+            FoundEvent(
+                event_id=3,
+                title="Тренировка",
+                starts_at=datetime(2026, 10, 6, 19, 0, tzinfo=UTC),
+                reminder_offset_minutes=None,
+                series=other_series,
+            ),
+        ]
+        tools = FakeTools(found=found)
         router = FakeRouter(_route(NODE_DELETE_EVENT))
         graph = _graph(_route(NODE_DELETE_EVENT), tools=tools, router=router)
-        await graph.ainvoke({"message": "отмени стендап", "chat_id": 42})
+        await graph.ainvoke({"message": "отмени всё", "chat_id": 42})
         result = await graph.ainvoke({"message": "да", "chat_id": 42})
-        assert result["reply"].startswith("Отменил серию: «Стендап» — каждый понедельник")
-        assert "12.10.2026" not in result["reply"]
+        assert result["reply"].startswith("Отменил 2 серии:")
+        assert "«Стендап» — каждый понедельник" in result["reply"]
+        assert "«Тренировка» — раз в 2 дня" in result["reply"]
+        assert "05.10.2026" not in result["reply"] and "06.10.2026" not in result["reply"]
 
     async def test_confirmed_mixed_selection_counts_series_and_events(self):
         """Серия и обычное Событие в одной выборке: обе строки, счёт по типам."""
