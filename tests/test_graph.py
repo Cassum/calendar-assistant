@@ -369,8 +369,28 @@ async def test_weekend_anchor_shows_first_occurrence():
     passed = tools.calls[0]["starts_at"]
     assert passed.astimezone(get_localzone()).weekday() == 0
     assert result["starts_at"] == passed
-    assert result["reply"].startswith("Записал: «Стендап» — 05.10")
+    assert result["reply"].startswith("Записал: «Стендап» — по будням в")
+    assert "(след. 05.10)" in result["reply"]
     assert "03.10" not in result["reply"]
+
+
+async def test_create_series_reply_shows_weekly_rhythm():
+    """Ответ на создание Серии — ритмом как в Чтении, а не датой одного Вхождения."""
+    graph = _graph(
+        _route(NODE_CREATE_EVENT),
+        llm=FakeLlm(fields=_recurrence_fields("weekly")),
+        tools=FakeTools(),
+    )
+    result = await graph.ainvoke({"message": "стендап каждый понедельник в 10:00", "chat_id": 42})
+    assert result["reply"].startswith("Записал: «Стендап» — каждый понедельник в")
+    assert "(след." in result["reply"]
+
+
+async def test_create_single_event_reply_keeps_date_format():
+    graph = _graph(_route(NODE_CREATE_EVENT))
+    result = await graph.ainvoke({"message": EXAMPLE, "chat_id": 42})
+    assert "каждый" not in result["reply"]
+    assert "след." not in result["reply"]
 
 
 async def test_read_single_event_listed():

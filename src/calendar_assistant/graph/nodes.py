@@ -274,16 +274,15 @@ def _collapse_series(found: list[FoundEvent]) -> list[FoundEvent]:
     return kept
 
 
-def _series_pattern(ref: SeriesRef, starts_at: datetime) -> str:
+def _pattern(freq: str, interval: int, starts_at: datetime) -> str:
     """Ритм Серии человеческим текстом: «каждую пятницу», «по будням», «раз в 2 дня».
 
     Оставшаяся частота (daily и любая неизвестная) — ежедневная.
     """
-    interval = ref.interval
     days = _plural(interval, "день", "дня", "дней")
-    if ref.freq == FREQ_WEEKDAYS:
+    if freq == FREQ_WEEKDAYS:
         return "по будням" if interval == 1 else f"по будням раз в {interval} {days}"
-    if ref.freq == FREQ_WEEKLY:
+    if freq == FREQ_WEEKLY:
         weekday = starts_at.astimezone(get_localzone()).weekday()
         if interval == 1:
             return _WEEKDAY_EVERY[weekday]
@@ -292,13 +291,19 @@ def _series_pattern(ref: SeriesRef, starts_at: datetime) -> str:
     return "каждый день" if interval == 1 else f"раз в {interval} {days}"
 
 
+def _series_pattern(ref: SeriesRef, starts_at: datetime) -> str:
+    return _pattern(ref.freq, ref.interval, starts_at)
+
+
+def _rhythm_line(pattern: str, starts_at: datetime) -> str:
+    """Ритм и время с датой следующего Вхождения: «каждый понедельник в 10:00 (след. 05.10)»."""
+    local = starts_at.astimezone(get_localzone())
+    return f"{pattern} в {local.strftime('%H:%M')} (след. {local.strftime('%d.%m')})"
+
+
 def _series_line(e: FoundEvent) -> str:
     """Строка Серии без дня: ритм, время и дата следующего Вхождения."""
-    local = e.starts_at.astimezone(get_localzone())
-    pattern = _series_pattern(e.series, e.starts_at)
-    return (
-        f"{pattern} в {local.strftime('%H:%M')} (след. {local.strftime('%d.%m')})"
-    )
+    return _rhythm_line(_series_pattern(e.series, e.starts_at), e.starts_at)
 
 
 def _list_reply(found: list[FoundEvent], *, series_grouped: bool = False) -> str:
@@ -567,6 +572,9 @@ def build_graph(
             "reminder_offset_minutes": created.offset_minutes,
             "event_id": created.event_id,
             "fire_at": created.fire_at,
+            "series_pattern": _pattern(*recurrence, starts_at)
+            if recurrence is not None
+            else None,
         }
 
     async def read_events_node(state: GraphState) -> GraphState:
@@ -764,9 +772,12 @@ def build_graph(
     def respond_node(state: GraphState) -> GraphState:
         offset = state["reminder_offset_minutes"]
         title = state["title"]
-        starts_local = _fmt_local(state["starts_at"])
         fire_local = _fmt_local(state["fire_at"])
-        reply = f"Записал: «{title}» — {starts_local}."
+        pattern = state.get("series_pattern")
+        if pattern is not None:
+            reply = f"Записал: «{title}» — {_rhythm_line(pattern, state['starts_at'])}."
+        else:
+            reply = f"Записал: «{title}» — {_fmt_local(state['starts_at'])}."
         if offset:
             reply += f" Напомню за {_minutes(offset)} ({fire_local})."
         return {

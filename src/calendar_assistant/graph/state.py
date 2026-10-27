@@ -23,5 +23,7 @@ class GraphState(TypedDict, total=False):
     # результат create_event
     event_id: int
     fire_at: datetime
+    # ритм Созданной Серии для ответа (None → одиночное Событие)
+    series_pattern: str | None
     # исходящая реплика (LLM или Шаблонная)
     reply: str
