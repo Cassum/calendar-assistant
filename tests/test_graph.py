@@ -660,7 +660,7 @@ class TestUpdateSeries:
         prev_local = FOUND_SERIES[0].starts_at.astimezone(local)
         assert moved.weekday() == 4  # якорь уехал на пятницу
         assert moved.hour == prev_local.hour  # время суток удержано
-        assert result["reply"].startswith("Изменил серию: «Стендап»")
+        assert result["reply"].startswith("Изменил повторяющееся событие: «Стендап»")
         assert "след." in result["reply"]
 
     async def test_single_occurrence_still_edits_the_series(self):
@@ -674,7 +674,7 @@ class TestUpdateSeries:
         assert tools.update_calls == []
         assert len(tools.series_update_calls) == 1
         assert tools.series_update_calls[0]["series_id"] == SERIES_WEEKLY.series_id
-        assert result["reply"].startswith("Изменил серию:")
+        assert result["reply"].startswith("Изменил повторяющееся событие:")
 
     async def test_time_only_edit_keeps_weekday(self):
         """«измени время на 14:30» без дня — Серия сохраняет свой день недели."""
@@ -697,7 +697,7 @@ class TestUpdateSeries:
         call = tools.series_update_calls[0]
         assert call["title"] == "Дейли"
         assert call["starts_at"] is None
-        assert result["reply"].startswith("Изменил серию: «Дейли»")
+        assert result["reply"].startswith("Изменил повторяющееся событие: «Дейли»")
 
     async def test_mixed_candidates_still_ask(self):
         llm = FakeLlm(fields=UPDATE_FIELDS)
@@ -865,7 +865,9 @@ class TestDeleteSeries:
         assert tools.delete_calls == [
             {"telegram_id": 42, "event_id": FOUND_SERIES[0].event_id}
         ]
-        assert result["reply"].startswith("Отменил серию: «Стендап» — каждый понедельник")
+        reply = result["reply"]
+        assert reply.startswith("Отменил повторяющееся событие: «Стендап»")
+        assert "каждый понедельник" in reply
 
     async def test_confirm_list_shows_series_as_one_line(self):
         tools = FakeTools(found=FOUND_SERIES)
@@ -902,7 +904,7 @@ class TestDeleteSeries:
             {"telegram_id": 42, "series_id": SERIES_WEEKLY.series_id}
         ]
         assert len(tools.delete_calls) == 1
-        assert result["reply"].startswith("Отменил серию: «Стендап»")
+        assert result["reply"].startswith("Отменил повторяющееся событие: «Стендап»")
 
     async def test_explicit_day_gases_series(self):
         """Отмена с явным днём тоже гасит Серию целиком — точечной отмены не бывает."""
@@ -915,7 +917,7 @@ class TestDeleteSeries:
             {"telegram_id": 42, "series_id": SERIES_WEEKLY.series_id}
         ]
         assert len(tools.delete_calls) == 1
-        assert result["reply"].startswith("Отменил серию: «Стендап»")
+        assert result["reply"].startswith("Отменил повторяющееся событие: «Стендап»")
 
     async def test_explicit_day_gases_series_in_mass_cancel(self):
         """Массовая Отмена гасит Серию целиком — иначе догенерация воскресит её."""
@@ -948,7 +950,7 @@ class TestDeleteSeries:
         graph = _graph(_route(NODE_DELETE_EVENT), tools=tools, router=router)
         await graph.ainvoke({"message": "отмени всё", "chat_id": 42})
         result = await graph.ainvoke({"message": "да", "chat_id": 42})
-        assert result["reply"].startswith("Отменил 2 серии:")
+        assert result["reply"].startswith("Отменил 2 повторяющихся события:")
         assert "«Стендап» — каждый понедельник" in result["reply"]
         assert "«Тренировка» — раз в 2 дня" in result["reply"]
         assert "05.10.2026" not in result["reply"] and "06.10.2026" not in result["reply"]
@@ -972,7 +974,7 @@ class TestDeleteSeries:
         graph = _graph(_route(NODE_DELETE_EVENT), tools=tools, router=router)
         await graph.ainvoke({"message": "отмени всё", "chat_id": 42})
         result = await graph.ainvoke({"message": "да", "chat_id": 42})
-        assert result["reply"].startswith("Отменил 2 серии:")
+        assert result["reply"].startswith("Отменил 2 повторяющихся события:")
         assert "«Стендап» — каждый понедельник" in result["reply"]
         assert "«Встреча с Петей»" in result["reply"]
         assert "05.10.2026" not in result["reply"]

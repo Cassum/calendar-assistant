@@ -332,8 +332,8 @@ def _updated_series_reply(ref: SeriesRef, u: UpdatedSeries) -> str:
     local = u.next_starts_at.astimezone(get_localzone())
     pattern = _series_pattern(ref, u.next_starts_at)
     reply = (
-        f"Изменил серию: «{u.title}» — {pattern} в {local.strftime('%H:%M')} "
-        f"(след. {local.strftime('%d.%m')})."
+        f"Изменил повторяющееся событие: «{u.title}» — {pattern} в "
+        f"{local.strftime('%H:%M')} (след. {local.strftime('%d.%m')})."
     )
     if u.offset_minutes:
         reply += f" Напомню за {_minutes(u.offset_minutes)} ({_fmt_local(u.next_fire_at)})."
@@ -371,8 +371,8 @@ def _events_plural(n: int) -> str:
     return _plural(n, "событие", "события", "событий")
 
 
-def _series_plural(n: int) -> str:
-    return _plural(n, "серию", "серии", "серий")
+def _recurring_plural(n: int) -> str:
+    return _plural(n, "повторяющееся событие", "повторяющихся события", "повторяющихся событий")
 
 
 def _confirm_reply(found: list[FoundEvent], *, series_grouped: bool = False) -> str:
@@ -390,7 +390,7 @@ def _confirm_reply(found: list[FoundEvent], *, series_grouped: bool = False) -> 
 
 def _deleted_series_reply(title: str, ref: SeriesRef, starts_at: datetime) -> str:
     """Ответ на Отмену Серии: ритм без дат — серия погашена, Вхождений больше не будет."""
-    return f"Отменил серию: «{title}» — {_series_pattern(ref, starts_at)}."
+    return f"Отменил повторяющееся событие: «{title}» — {_series_pattern(ref, starts_at)}."
 
 
 def _deleted_selection_reply(display: list[FoundEvent]) -> str:
@@ -411,10 +411,10 @@ def _deleted_selection_reply(display: list[FoundEvent]) -> str:
     n_series = sum(1 for e in display if e.series is not None)
     n_events = len(display) - n_series
     if n_events == 0:
-        head = f"Отменил {n_series} {_series_plural(n_series)}:"
+        head = f"Отменил {n_series} {_recurring_plural(n_series)}:"
     else:
         head = (
-            f"Отменил {n_series} {_series_plural(n_series)} "
+            f"Отменил {n_series} {_recurring_plural(n_series)} "
             f"и {n_events} {_events_plural(n_events)}:"
         )
     numbered = "\n".join(f"{i}) {row}" for i, row in enumerate(rows, start=1))
