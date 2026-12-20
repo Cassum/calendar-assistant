@@ -11,21 +11,16 @@ from alembic import context
 
 config = context.config
 
-# fileConfig перебивает root-логгер: вешает свой хэндлер без уровня и своим
-# форматом — через него проходил бы любой дебаг. Приложение логирование уже
-# настроило, поэтому root трогаем только при standalone-запуске alembic,
-# когда хэндлеров ещё нет.
 if config.config_file_name is not None and not logging.getLogger().handlers:
     fileConfig(config.config_file_name)
 
-from calendar_assistant.db import models  # noqa: E402,F401  (регистрация таблиц в metadata)
+from calendar_assistant.db import models  # noqa: E402,F401
 from calendar_assistant.db.base import Base  # noqa: E402
 
 target_metadata = Base.metadata
 
 
 def _database_url() -> str:
-    # 1) url, переданный программно (main()); 2) sqlalchemy.url в ini; 3) config.yaml
     url = config.attributes.get("sqlalchemy.url") or config.get_main_option("sqlalchemy.url")
     if url:
         return url

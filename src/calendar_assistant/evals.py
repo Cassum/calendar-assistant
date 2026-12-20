@@ -44,11 +44,9 @@ from calendar_assistant.series import parse_recurrence
 log = get_logger(__name__)
 
 EVALS_CHAT_ID = 42
-# гейты фазы 2 (docs/PLAN.md): критика даты/времени — ноль; слоты и tool-call — пороги
 GATE_DATETIME_CRITICAL = 0
 GATE_SLOTS_RATE = 0.90
 GATE_TOOL_CALL_RATE = 0.95
-# «через N минут» сравниваем с допуском: кейс и код смотрят на «сейчас» с разницей в секунды
 REL_MINUTES_TOLERANCE = 1
 
 _REPLY_TEMPLATES: dict[str, str] = {
@@ -70,57 +68,57 @@ _SAFE_ID_RE = re.compile(r"[^\w.-]+")
 
 
 class CaseFormatError(ValueError):
-    """Кейс или набор кейсов некорректны — падаем до прогона, а не посреди него."""
+    """A case or case set is invalid — fail before the run, not midway through it."""
 
 
 class SeedEvent(BaseModel):
-    """Событие, посаженное в БД напрямую (без LLM) перед репликой кейса."""
+    """An Event seeded directly into the DB (without LLM) before the case's message."""
 
     title: str
-    starts_at: datetime | None = None  # абсолютный ISO; иначе — относительные поля ниже
+    starts_at: datetime | None = None
     in_minutes: int | None = None
     day_offset: int | None = None
-    weekday: int | None = None  # 0 = понедельник; строго следующее вхождение (в свой день +7)
-    time: str | None = None  # HH:MM вместе с day_offset/weekday
+    weekday: int | None = None
+    time: str | None = None
     offset_minutes: int | None = None
-    recurrence: dict | None = None  # {"freq": "weekly", "interval": 1} — сажаем Серию
+    recurrence: dict | None = None
 
 
 class ExpectedEvent(BaseModel):
-    """Ожидаемое событие в БД после кейса; None-поля — не проверяются."""
+    """Expected Event in the DB after the case; None fields are not checked."""
 
     title: str | None = None
-    day_offset: int | None = None  # 0 = сегодня
-    date: str | None = None  # YYYY-MM-DD, абсолютная дата
-    weekday: int | None = None  # 0 = понедельник; строго следующее вхождение (в свой день +7)
-    time: str | None = None  # HH:MM; без него сверяем только дату
-    rel_minutes: int | None = None  # «через N минут» с допуском
-    offset_minutes: int | None = None  # эффективное смещение Напоминания
-    no_offset: bool = False  # смещения нет → эффективное == дефолт конфига
+    day_offset: int | None = None
+    date: str | None = None
+    weekday: int | None = None
+    time: str | None = None
+    rel_minutes: int | None = None
+    offset_minutes: int | None = None
+    no_offset: bool = False
 
 
 class SeriesExpect(BaseModel):
-    """Ожидания Серии: ритм, время и число Вхождений; None-поля — не проверяются."""
+    """Series expectations: rhythm, time, and number of Occurrences; None fields are not checked."""
 
     title: str | None = None
-    freq: str | None = None  # daily | weekly | weekdays
+    freq: str | None = None
     interval: int | None = None
-    weekday: int | None = None  # 0 = понедельник; день всех Вхождений (у weekdays не задаётся)
-    time: str | None = None  # HH:MM — время всех Вхождений
+    weekday: int | None = None
+    time: str | None = None
     active: bool | None = None
-    occurrences: int | None = None  # точное число Вхождений в БД
-    min_occurrences: int | None = None  # не меньше (горизонт ленивой нарезки — 4 недели)
-    offset_minutes: int | None = None  # эффективное смещение Напоминания у Вхождений
+    occurrences: int | None = None
+    min_occurrences: int | None = None
+    offset_minutes: int | None = None
     no_offset: bool = False
 
 
 class Expect(BaseModel):
-    """Ожидания кейса; метрика интента (node) — справочная, её гейт в фазе 3."""
+    """Case expectations; the intent metric (node) is informational, its gate is in phase 3."""
 
     node: str | None = None
     events: list[ExpectedEvent] | None = None
     series: SeriesExpect | None = None
-    reply_template: str | None = None  # имя константы TEMPLATE_* из graph
+    reply_template: str | None = None
     reply_contains: str | None = None
 
     @model_validator(mode="after")
@@ -138,7 +136,7 @@ class Expect(BaseModel):
 
 
 class Case(BaseModel):
-    """Один кейс evals: одна или несколько реплик (многотёрн — Подтверждение)."""
+    """A single eval case: one or more messages (multi-turn — Confirmation)."""
 
     id: str
     message: str | None = None
@@ -162,7 +160,7 @@ class Case(BaseModel):
 class LLMCallStat:
     schema_name: str
     ok: bool
-    strict_schema: bool  # провайдер принял json_schema (без деградации в json_object)
+    strict_schema: bool
     duration_ms: float
     error: str | None = None
 
@@ -172,10 +170,10 @@ class LLMCallStat:
 
 
 class CountingLLM:
-    """Обёртка LLMClient: считает валидность tool-call'ов для метрики фазы 2.
+    """Wrapper around LLMClient: counts tool-call validity for the phase 2 metric.
 
-    Деградация json_schema → json_object живёт внутри LLMClient (_schema_rejected);
-    обёртка ловит переключение флага и засчитывает такой вызов невалидным.
+    Degradation json_schema → json_object lives inside LLMClient (_schema_rejected);
+    the wrapper catches the flag flipping and counts such a call as invalid.
     """
 
     def __init__(self, inner: LLMClient):
@@ -214,9 +212,9 @@ class CountingLLM:
 @dataclass
 class ActualEvent:
     title: str
-    starts_at: datetime  # aware UTC
-    offset_minutes: int | None  # override из БД (None → дефолт конфига)
-    series_id: int | None = None  # Вхождение Серии; None → одиночное Событие
+    starts_at: datetime
+    offset_minutes: int | None
+    series_id: int | None = None
     series_freq: str | None = None
     series_interval: int | None = None
     series_active: bool | None = None
@@ -241,12 +239,12 @@ class CaseEvaluation:
 
     @property
     def critical(self) -> bool:
-        """Критическая ошибка даты/времени — гейт фазы 2 требует ноль таких."""
+        """A critical date/time error — the phase 2 gate requires zero of them."""
         return self.datetime_checked and not self.datetime_ok
 
 
 def load_cases(path: str | Path) -> list[Case]:
-    """Кейсы из JSONL: одна JSON-запись на строку, пустые строки пропускаются."""
+    """Cases from JSONL: one JSON record per line, blank lines are skipped."""
     p = Path(path)
     if not p.exists():
         raise CaseFormatError(f"{p} не найден — создай набор кейсов (см. evals/cases.jsonl)")
@@ -273,7 +271,7 @@ def load_cases(path: str | Path) -> list[Case]:
 
 
 def seed_moment(seed: SeedEvent, now_local: datetime) -> datetime:
-    """Момент старта посаженного события: абсолютный ISO > in_minutes > day_offset/weekday/time."""
+    """Start moment of a seeded event: absolute ISO > in_minutes > day_offset/weekday/time."""
     tz = now_local.tzinfo
     if seed.starts_at is not None:
         dt = seed.starts_at
@@ -282,19 +280,18 @@ def seed_moment(seed: SeedEvent, now_local: datetime) -> datetime:
         return now_local + timedelta(minutes=seed.in_minutes)
     if seed.day_offset is not None or seed.weekday is not None:
         if seed.weekday is not None:
-            # строго будущее: dateparser в день недели отдаёт +7 (PREFER_DATES_FROM=future)
             days = (seed.weekday - now_local.weekday() - 1) % 7 + 1
             day = now_local.date() + timedelta(days=days)
         else:
             day = now_local.date() + timedelta(days=seed.day_offset)
         hour, minute = _parse_hhmm(seed.time) if seed.time else (now_local.hour, now_local.minute)
         return datetime(day.year, day.month, day.day, hour, minute, tzinfo=tz)
-    # дефолт: через 90 минут — гарантированно в будущем, find_events(day=None) его видит
     return now_local + timedelta(minutes=90)
 
 
 def expected_moment(exp: ExpectedEvent, now_local: datetime) -> datetime | None:
-    """Ожидаемый локальный момент из полей ожидания; None — дата в ожидании не задана."""
+    """Expected local moment from the expectation fields; None — no date given in the
+    expectation."""
     if exp.rel_minutes is not None:
         return now_local + timedelta(minutes=exp.rel_minutes)
     day: date | None = None
@@ -303,7 +300,6 @@ def expected_moment(exp: ExpectedEvent, now_local: datetime) -> datetime | None:
     elif exp.day_offset is not None:
         day = now_local.date() + timedelta(days=exp.day_offset)
     elif exp.weekday is not None:
-        # строго будущее вхождение — как dateparser (PREFER_DATES_FROM=future, в свой день +7)
         day = now_local.date() + timedelta(days=(exp.weekday - now_local.weekday() - 1) % 7 + 1)
     if day is None:
         return None
@@ -322,12 +318,11 @@ def _datetime_matches(exp: ExpectedEvent, actual_utc: datetime, now_local: datet
     if want is None:
         if exp.time is None:
             return True
-        # назван только час — сверяем время суток, день не задан
         return (actual.hour, actual.minute) == _parse_hhmm(exp.time)
     if exp.rel_minutes is not None:
         return abs((actual - want).total_seconds()) <= REL_MINUTES_TOLERANCE * 60
     if exp.time is None:
-        return actual.date() == want.date()  # дата без времени — час события не проверяем
+        return actual.date() == want.date()
     return actual == want
 
 
@@ -378,7 +373,7 @@ def _match_events(
     now_local: datetime,
     default_offset: int,
 ) -> tuple[list[str], bool, bool, bool]:
-    """Сверка состава БД с ожиданиями: (проблемы, состав сошёлся, дата/время, слоты)."""
+    """Compare the DB contents with expectations: (problems, count matched, date/time, slots)."""
     problems: list[str] = []
     if len(expected) != len(actual):
         problems.append(f"в БД {len(actual)} событий, ожидалось {len(expected)}")
@@ -397,7 +392,6 @@ def _match_events(
         if full is not None:
             unmatched.remove(full)
             continue
-        # полного совпадения нет — определяем, какой осью упали: датой или слотами
         dt_only = next(
             (a for a in unmatched if _dt_part_matches(exp, a, now_local)), None
         )
@@ -431,11 +425,11 @@ def _match_series(
     now_local: datetime,
     default_offset: int,
 ) -> tuple[list[str], bool, bool, bool, bool]:
-    """Сверка Серии: ритм/время/число Вхождений.
+    """Compare a Series: rhythm/time/number of Occurrences.
 
-    Возвращает (проблемы, дата/время сошлось, слоты сошлись, проверялись ли даты,
-    проверялись ли слоты). Даты — ось критики фазы 2 (день недели, время);
-    ритм и состав Вхождений — ось слотов.
+    Returns (problems, date/time matched, slots matched, whether dates were checked,
+    whether slots were checked). Dates are the phase 2 critical axis (weekday, time);
+    rhythm and Occurrence composition are the slots axis.
     """
     problems: list[str] = []
     group = [
@@ -509,7 +503,7 @@ def _match_series(
 
 
 def _reply_matches(expect: Expect, reply: str) -> bool | None:
-    """Проверка реплики; None — реплика в ожиданиях кейса не участвовала."""
+    """Check the reply; None — the reply was not involved in the case expectations."""
     if expect.reply_template is not None:
         want = _REPLY_TEMPLATES[expect.reply_template]
         if not (reply == want or reply.startswith(want)):
@@ -531,7 +525,7 @@ def evaluate_case(
     now_local: datetime,
     duration_ms: float,
 ) -> CaseEvaluation:
-    """Свести прогон кейса к метрикам; node — справочно (гейт интента в фазе 3)."""
+    """Reduce a case run to metrics; node is informational (intent gate in phase 3)."""
     failures: list[str] = []
     node_ok = None if case.expect.node is None else case.expect.node == node_actual
 
@@ -550,9 +544,9 @@ def evaluate_case(
     elif case.expect.events is not None:
         mode = "match"
     elif node == "delete_event":
-        mode = "empty"  # Отмена без списка ожиданий = БД должна опустеть
+        mode = "empty"
     elif node in ("create_event", "update_event"):
-        mode = "match"  # ожиданий нет → создано/изменено быть не должно
+        mode = "match"
     else:
         mode = "skip"
 
@@ -584,7 +578,6 @@ def evaluate_case(
         datetime_ok = dt_ok
         slots_ok = slots_ok_axis
         if not count_ok and expected == []:
-            # пустой список ожиданий + реальные события: состав — это и есть слоты
             slots_checked = True
             slots_ok = False
         failures.extend(problems)
@@ -642,7 +635,7 @@ class EvalReport:
         return _percentile(self.durations_ms, 0.95)
 
     def gates(self) -> list[tuple[str, bool, str]]:
-        """(название, пройден, деталь) — гейты фазы 2."""
+        """(name, passed, detail) — phase 2 gates."""
         result: list[tuple[str, bool, str]] = []
         result.append(
             (
@@ -726,12 +719,11 @@ async def _run_case(
     workdir: Path,
     tz,
 ) -> CaseEvaluation:
-    """Один кейс: свежая копия БД → посев → реплики → сверка БД и реплики."""
+    """A single case: fresh DB copy → seeding → messages → checking DB and reply."""
     db_file = workdir / f"{_safe_filename(case.id)}.db"
     shutil.copy(template_db, db_file)
     engine, factory = create_engine_and_sessions(_db_url(db_file))
     tools = SqliteCalendarTools(factory, cfg.reminders.default_offset_minutes)
-    # граф на каждый кейс: pending_deletes живёт в замыкании и не должен перетекать
     graph = build_graph(
         router=router,
         llm=counting,
@@ -777,9 +769,9 @@ async def run_evals(
     limit: int | None = None,
     llm_client: LLMClient | None = None,
 ) -> EvalReport:
-    """Прогнать набор кейсов через реальный стек (LLM + роутер + SQLite) и записать отчёт.
+    """Run the case set through the real stack (LLM + Router + SQLite) and write the report.
 
-    llm_client — готовый клиент вместо сборки из конфига (исследования, сравнение моделей).
+    llm_client — a ready-made client instead of building from config (research, model comparison).
     """
     cases = load_cases(cases_path)
     if limit is not None:
@@ -793,7 +785,6 @@ async def run_evals(
     with tempfile.TemporaryDirectory(prefix="calendar-assistant-evals-") as td:
         workdir = Path(td)
         template_db = workdir / "template.db"
-        # апгрейд синхронный и внутри зовёт asyncio.run — уводим в поток мимо текущего цикла
         await asyncio.to_thread(_upgrade_db, _db_url(template_db))
         for i, case in enumerate(cases, start=1):
             evaluation = await _run_case(
@@ -840,7 +831,7 @@ async def run_evals(
 
 
 def render_report(report: EvalReport) -> str:
-    """Отчёт markdown: метрики с гейтами, сбойные кейсы, условия прогона."""
+    """Markdown report: metrics with gates, failing cases, run conditions."""
     lines = [
         "# Eval-отчёт",
         "",
@@ -909,14 +900,13 @@ def render_report(report: EvalReport) -> str:
 
 
 def run_evals_cli(argv: list[str] | None = None) -> int:
-    """CLI: 0 — гейты пройдены, 1 — гейт(ы) провалены, 2 — ошибка запуска."""
+    """CLI: 0 — gates passed, 1 — gate(s) failed, 2 — startup error."""
     parser = argparse.ArgumentParser(description="Прогон evals-кейсов через реальный стек бота")
     parser.add_argument("--cases", default="evals/cases.jsonl", help="путь к JSONL с кейсами")
     parser.add_argument("--report", default="docs/evals-report.md", help="куда записать отчёт")
     parser.add_argument("--config", default="config.yaml", help="конфиг бота (LLM/роутер)")
     parser.add_argument("--limit", type=int, default=None, help="прогнать только первые N кейсов")
     args = parser.parse_args(argv)
-    # пайп/перенаправление на Windows даёт cp1251 — символы ≥/≤ не должны ронять печать
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(errors="replace")
     setup_logging("WARNING", None)
@@ -929,7 +919,7 @@ def run_evals_cli(argv: list[str] | None = None) -> int:
                 limit=args.limit,
             )
         )
-    except Exception as e:  # CLI-граница: любую ошибку прогона печатаем и возвращаем кодом 2
+    except Exception as e:
         print(f"evals: ошибка запуска: {e}")
         return 2
     print(f"кейсы: {report.cases_ok}/{report.total} ok, отчёт: {args.report}")

@@ -24,10 +24,10 @@ async def send_due_reminders(
     max_attempts: int,
     now: datetime | None = None,
 ) -> int:
-    """Один тик рассылки: всё pending с fire_at <= now. Возвращает число обработанных.
+    """One delivery tick: all pending with fire_at <= now. Returns the number processed.
 
-    Сбой → pending и повтор на следующем тике; после max_attempts → failed;
-    403 (бот заблокирован) → сразу failed.
+    Failure → pending and retry on the next tick; after max_attempts → failed;
+    403 (bot blocked) → immediately failed.
     """
     now = now or datetime.now(UTC)
     due = await repo.due_reminders(factory, now)

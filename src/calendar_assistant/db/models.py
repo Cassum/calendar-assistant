@@ -11,7 +11,6 @@ STATUS_PENDING = "pending"
 STATUS_SENT = "sent"
 STATUS_FAILED = "failed"
 
-# частоты Серии: ежедневно / еженедельно (по дню первого вхождения) / по будням
 FREQ_DAILY = "daily"
 FREQ_WEEKLY = "weekly"
 FREQ_WEEKDAYS = "weekdays"
@@ -36,9 +35,7 @@ class Event(Base):
     )
     title: Mapped[str] = mapped_column(String(255))
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    # override настроек пользователя (None → настройка пользователя/конфиг)
     reminder_offset_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # вхождение Серии; None → одиночное Событие
     series_id: Mapped[int | None] = mapped_column(
         ForeignKey("series.id"), index=True, nullable=True
     )
@@ -52,10 +49,11 @@ class Event(Base):
 
 
 class Series(Base):
-    """Серия: повторяющееся Событие; вхождения материализуются в events.
+    """Series: a recurring Event; occurrences are materialized into events.
 
-    Правится целиком как единая сущность; active=False — догенерация прекращена,
-    уже нарезанные вхождения живут своей жизнью (Отмена гасит серию целиком).
+    Edited as a whole single entity; active=False means further generation has
+    stopped, while already materialized occurrences live on their own (Cancellation
+    deactivates the whole series).
     """
 
     __tablename__ = "series"
@@ -68,10 +66,8 @@ class Series(Base):
     reminder_offset_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     freq: Mapped[str] = mapped_column(String(16))
     interval: Mapped[int] = mapped_column(Integer, default=1)
-    # якорь: момент первого вхождения (aware UTC), его же день недели у weekly
     anchor_starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
-    # до какого момента вхождения уже нарезаны (aware UTC)
     materialized_until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 

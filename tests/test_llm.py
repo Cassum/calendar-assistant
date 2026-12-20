@@ -29,7 +29,7 @@ def _ok(content: str) -> SimpleNamespace:
 
 
 class FakeCompletions:
-    """chat.completions.create: ровно N отказов на json_schema, потом успех."""
+    """chat.completions.create: exactly N failures for json_schema, then success."""
 
     def __init__(self, schema_errors: int = 0):
         self.schema_errors = schema_errors
@@ -52,7 +52,7 @@ def _client(schema_errors: int = 0) -> tuple[LLMClient, FakeCompletions]:
 
 class TestReasoningEffort:
     async def test_ollama_thinking_disabled(self):
-        """Ollama на /v1 сам включает thinking — без этого ответы дольше таймаута."""
+        """Ollama on /v1 enables thinking by itself — without this, responses exceed the timeout."""
         llm, fake = _client()
         await llm.complete_json(system="s", user="u", schema=SCHEMA)
         assert fake.calls[0]["extra_body"] == {"reasoning_effort": "none"}

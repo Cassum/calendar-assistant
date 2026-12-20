@@ -16,7 +16,7 @@ MOSCOW = ZoneInfo("Europe/Moscow")
 
 
 class FakeCompleter:
-    """Ответ LLM на разбор даты — заранее заданный словарь по фразе."""
+    """LLM date-parsing response — a pre-set dictionary keyed by phrase."""
 
     def __init__(self, payload=None, error=False):
         self._payload = payload
@@ -49,7 +49,8 @@ class TestCodeDateParser:
         assert parsed.has_date is False
 
     async def test_numeric_date_without_year_is_read_as_day_month(self):
-        """«22.10» — код не разбирает, день остаётся неизвестным (это дело LLM)."""
+        """«22.10» — the code does not parse it, so the day stays unknown (that is the
+        LLM's job)."""
         parsed = await CodeDateParser().parse("встреча 22.10 в 15:00", NOW)
         assert parsed.has_date is False
 
@@ -71,7 +72,7 @@ class TestLlmDateParser:
         assert (local.day, local.hour, local.minute) == (22, 15, 0)
 
     async def test_ungrounded_answer_is_rejected(self):
-        """LLM выдумала дату, которой нет в реплике — не верим."""
+        """The LLM made up a date that is not in the message — we do not trust it."""
         completer = FakeCompleter(
             {
                 "date": "2026-11-30",
@@ -97,7 +98,7 @@ class TestLlmDateParser:
 
 class TestHybridDateParser:
     async def test_trusted_code_answer_is_not_asked_again(self):
-        """Ритмы и относительные даты разбирает код — LLM не дёргаем."""
+        """Code parses rhythms and relative dates — we do not call the LLM."""
         completer = FakeCompleter()
         parser = HybridDateParser(CodeDateParser(), LlmDateParser(completer))
         parsed = await parser.parse("завтра в 15:00", NOW)
@@ -121,7 +122,7 @@ class TestHybridDateParser:
         assert len(completer.calls) == 1
 
     async def test_code_time_wins_over_llm_day(self):
-        """Время названо в реплике — оно и остаётся; день уточняет LLM."""
+        """The time given in the message stays as is; the LLM refines the day."""
         completer = FakeCompleter(
             {
                 "date": "2026-10-22",

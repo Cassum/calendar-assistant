@@ -38,7 +38,7 @@ TEMPLATE_INTERNAL_ERROR = "Что-то пошло не так. Попробуй 
 
 
 def build_dispatcher(graph) -> Dispatcher:
-    """Диспетчер поверх уже собранного графа — сообщение → graph.ainvoke → reply."""
+    """Dispatcher over an already assembled graph — message → graph.ainvoke → reply."""
     dp = Dispatcher()
 
     @dp.message(CommandStart())

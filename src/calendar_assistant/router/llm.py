@@ -46,7 +46,7 @@ SYSTEM_PROMPT = (
 
 
 class LLMRouter:
-    """Роутер через облачную LLM: enum-метки json_schema, confidence — честное None."""
+    """Router via a cloud LLM: json_schema enum labels, confidence — honestly None."""
 
     def __init__(self, completer: JsonCompleter):
         self._completer = completer

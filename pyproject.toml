@@ -44,8 +44,6 @@ select = ["E", "F", "I", "B", "UP"]
 requires = ["uv_build>=0.12.1,<0.13.0"]
 build-backend = "uv_build"
 
-# В Docker (linux) собираем CPU-вариант torch — иначе CUDA-сборка раздувает образ до ~7 ГБ.
-# Локально (Windows) torch берётся из PyPI как есть.
 [[tool.uv.index]]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"

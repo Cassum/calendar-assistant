@@ -19,7 +19,7 @@ from calendar_assistant.router.llm import LLMRouter
 
 class TestLabelCoverage:
     def test_laya_criteria_match_known_nodes(self):
-        """CRITERIA laya и enum Роутера не расходятся ни на одну метку."""
+        """The laya CRITERIA and the Router enum do not diverge by a single label."""
         assert set(LAYA_CRITERIA) == set(KNOWN_NODES)
 
     def test_llm_prompt_lists_every_label(self):
@@ -47,7 +47,7 @@ class TestApplyPolicy:
         assert apply_policy(r, threshold=0.5).node == NODE_CREATE_EVENT
 
     def test_none_confidence_not_gated(self):
-        """Облачная LLM: честное None — порог не применяется."""
+        """Cloud LLM: an honest None — the threshold is not applied."""
         r = Route(NODE_CREATE_EVENT, None, "", "llm")
         out = apply_policy(r, threshold=0.9)
         assert out.node == NODE_CREATE_EVENT

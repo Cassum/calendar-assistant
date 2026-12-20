@@ -15,10 +15,11 @@ DEFAULT_TITLE_FALLBACK = "Встреча"
 
 
 def _clamp_offset(offset: int | None, starts_at: datetime, now: datetime) -> int | None:
-    """Смещение Напоминания из реплики: отрицательному не верим, явный — держим.
+    """Reminder offset from the reply: we don't trust a negative one, keep an explicit one.
 
-    «напомни за 10 минут» — это сдвиг Напоминания, а не время события: пока
-    Событие не началось, сдвиг остаётся. Началось — сдвиг в прошлом, отпускаем.
+    «напомни за 10 минут» is a Reminder offset, not the event time: while the
+    Event hasn't started, the offset stays. Once it has started, the offset is in
+    the past, so we let it go.
     """
     if offset is None or offset <= 0:
         return None
@@ -36,12 +37,12 @@ class CreatedEvent:
     fire_at: datetime
     offset_minutes: int
     title: str
-    starts_at: datetime  # фактическое начало: у Серии — первое Вхождение
+    starts_at: datetime
 
 
 @dataclass(frozen=True)
 class SeriesRef:
-    """Серия, которой принадлежит Вхождение: их и показываем, и правим вместе."""
+    """The Series an Occurrence belongs to: we both display and edit them together."""
 
     series_id: int
     freq: str
@@ -50,13 +51,13 @@ class SeriesRef:
 
 @dataclass(frozen=True)
 class FoundEvent:
-    """Событие-Кандидат для Чтения/Выборки, правки или отмены."""
+    """A Candidate Event for a Read/Selection, Edit, or Cancellation."""
 
     event_id: int
     title: str
-    starts_at: datetime  # aware UTC
-    reminder_offset_minutes: int | None  # override события (None → дефолт конфига)
-    series: SeriesRef | None = None  # Вхождение Серии, None → одиночное Событие
+    starts_at: datetime
+    reminder_offset_minutes: int | None
+    series: SeriesRef | None = None
 
 
 @dataclass(frozen=True)
@@ -64,7 +65,7 @@ class UpdatedEvent:
     event_id: int
     title: str
     starts_at: datetime
-    offset_minutes: int  # эффективный сдвиг (override или дефолт)
+    offset_minutes: int
     fire_at: datetime
 
 
@@ -77,17 +78,17 @@ class DeletedEvent:
 
 @dataclass(frozen=True)
 class UpdatedSeries:
-    """Правленая Серия: ближайшее Вхождение — что показываем в ответе."""
+    """An edited Series: the nearest Occurrence — what we show in the reply."""
 
     series_id: int
     title: str
-    offset_minutes: int  # эффективный сдвиг (override или дефолт)
+    offset_minutes: int
     next_starts_at: datetime
     next_fire_at: datetime
 
 
 class CalendarTools(Protocol):
-    """Шов, через который граф (ноды) трогает хранение."""
+    """Seam through which the graph (nodes) touches storage."""
 
     async def create_event_with_reminder(
         self,
@@ -147,7 +148,7 @@ class CalendarTools(Protocol):
 
 
 class SqliteCalendarTools:
-    """Реализация поверх async-репозитория; смещение из реплики → дефолт из конфига."""
+    """Implementation over the async repository; offset from the reply → config default."""
 
     def __init__(self, factory: SessionFactory, default_offset_minutes: int = 0):
         self._factory = factory
@@ -163,10 +164,10 @@ class SqliteCalendarTools:
         now: datetime | None = None,
         recurrence: tuple[str, int] | None = None,
     ) -> CreatedEvent:
-        """Создание События; recurrence — Серия, якорь которой ложится в первое Вхождение.
+        """Create an Event; recurrence — a Series whose anchor lands on the first Occurrence.
 
-        Для weekdays субботний/воскресный якорь уходит на понедельник; горизонт
-        нарезки дотягивается сразу, не дожидаясь первого Чтения.
+        For weekdays a Saturday/Sunday anchor moves to Monday; the slicing horizon
+        is extended right away, without waiting for the first Read.
         """
         await repo.upsert_user(self._factory, telegram_id)
         anchor = (
@@ -211,11 +212,12 @@ class SqliteCalendarTools:
         )
 
     async def _ensure_series_horizon(self, telegram_id: int, now: datetime) -> None:
-        """Ленивая дозакладка Вхождений Серий до горизонта — при обращении, не на тике.
+        """Lazy materialization of Series Occurrences up to the horizon — on access, not on tick.
 
-        Горизонт ленивый: юзер спросил → бот дотянул. С сегодняшнего дня
-        нарезаем заново всё, что не доложено, но прошлые дни не дозакладываем —
-        старый якорь иначе породил бы лавину просроченных Напоминаний.
+        The horizon is lazy: the user asked → the bot extended it. From today
+        onwards we re-slice everything not yet materialized, but we don't
+        backfill past days — an old anchor would otherwise spawn an avalanche of
+        overdue Reminders.
         """
         series_list = await repo.list_series(self._factory, owner_telegram_id=telegram_id)
         if not series_list:
@@ -256,12 +258,12 @@ class SqliteCalendarTools:
         reference: str | None = None,
         now: datetime | None = None,
     ) -> list[FoundEvent]:
-        """Кандидаты пользователя: сначала окно дня (Выборка), затем упоминание.
+        """The user's Candidates: first the day window (Selection), then the mention.
 
-        Без дня — только предстоящие события (Чтение без фильтра и неявное
-        Чтение Правки/Отмены): прошлое не показываем. Явный день берётся
-        как есть, но если день — сегодняшний, уже начавшиеся События
-        отсекаются: «что у меня сегодня?» — про то, что ещё впереди.
+        Without a day — only upcoming events (a Read without a filter and an implicit
+        Read of an Edit/Cancellation): we don't show the past. An explicit day is taken
+        as is, but if the day is today, already-started Events are cut off:
+        «что у меня сегодня?» is about what's still ahead.
         """
         current = now if now is not None else datetime.now(UTC)
         await self._ensure_series_horizon(telegram_id, current)
@@ -272,7 +274,6 @@ class SqliteCalendarTools:
             since = start.replace(hour=0, minute=0, second=0, microsecond=0)
             until = since + timedelta(days=1)
             if since <= current < until:
-                # сегодня: прошедшие События не показываем
                 since = current
         else:
             since = current
@@ -280,7 +281,6 @@ class SqliteCalendarTools:
             self._factory, owner_telegram_id=telegram_id, since=since, until=until
         )
         matched = [e for e in events if mentions(e.title, reference)]
-        # несколько Кандидатов: отсекаем неоднозначные по общим стемам («встреч»)
         unique = filter_unique_matches([e.title for e in matched], reference)
         if len(unique) < len(matched):
             matched = [e for e in matched if e.title in unique]
@@ -303,7 +303,8 @@ class SqliteCalendarTools:
         ]
 
     async def _series_refs(self, telegram_id: int, series_ids: set[int]) -> dict[int, SeriesRef]:
-        """Ритмы Серий для найденных Вхождений; погашенные тоже — они ещё в БД."""
+        """Series rhythms for the found Occurrences; deactivated ones too — they are still in
+        the DB."""
         if not series_ids:
             return {}
         rows = await repo.list_series(
@@ -325,7 +326,8 @@ class SqliteCalendarTools:
         reminder_offset_minutes: int | None = None,
         now: datetime | None = None,
     ) -> UpdatedEvent | None:
-        """Правка События; Напоминание пересчитывается вслед. Чужое/нет → None."""
+        """Edit an Event; the Reminder is recalculated accordingly.
+        Someone else's/missing → None."""
         event = await repo.get_event(
             self._factory, owner_telegram_id=telegram_id, event_id=event_id
         )
@@ -340,7 +342,6 @@ class SqliteCalendarTools:
         if reminder_offset_minutes is not None:
             stored: int | None = _clamp_offset(reminder_offset_minutes, new_starts, current)
         elif starts_at is not None:
-            # сдвиг не меняли, но после переноса он мог «уехать» в прошлое
             stored = _clamp_offset(event.reminder_offset_minutes, new_starts, current)
         else:
             stored = event.reminder_offset_minutes
@@ -378,10 +379,10 @@ class SqliteCalendarTools:
         reminder_offset_minutes: int | None = None,
         now: datetime | None = None,
     ) -> UpdatedSeries | None:
-        """Правка Серии целиком: якорь переезжает, ритм сохраняется, Вхождения заново.
+        """Edit the whole Series: the anchor moves, the rhythm is kept, Occurrences are re-sliced.
 
-        Прошлые Вхождения остаются как были — это уже история; под новым якорем
-        перерезаются только предстоящие. Чужая/нет Серия → None.
+        Past Occurrences stay as they were — that is already history; under the new
+        anchor only upcoming ones are re-sliced. Someone else's/missing Series → None.
         """
         series = await repo.get_series(
             self._factory, owner_telegram_id=telegram_id, series_id=series_id
@@ -401,7 +402,6 @@ class SqliteCalendarTools:
         if reminder_offset_minutes is not None:
             stored: int | None = _clamp_offset(reminder_offset_minutes, anchor, current)
         elif starts_at is not None:
-            # дата уехала, но сдвиг мог «уехать» в прошлое вместе с якорем
             stored = _clamp_offset(series.reminder_offset_minutes, anchor, current)
         else:
             stored = series.reminder_offset_minutes
@@ -438,7 +438,7 @@ class SqliteCalendarTools:
         telegram_id: int,
         event_id: int,
     ) -> DeletedEvent | None:
-        """Отмена События со всеми Напоминаниями. Чужое/нет → None."""
+        """Cancel an Event with all its Reminders. Someone else's/missing → None."""
         event = await repo.get_event(
             self._factory, owner_telegram_id=telegram_id, event_id=event_id
         )
@@ -462,11 +462,11 @@ class SqliteCalendarTools:
         series_id: int,
         now: datetime | None = None,
     ) -> int:
-        """Отменить Серию целиком: догенерация встаёт, предстоящие Вхождения уходят.
+        """Cancel the entire Series: materialization stops, upcoming Occurrences go away.
 
-        Порядок обязателен: сначала гасим Серию (иначе следующая выборка
-        догенерирует Вхождения заново), потом вычищаем нарезанные.
-        Возвращает число удалённых Вхождений.
+        Order matters: first deactivate the Series (otherwise the next selection
+        would materialize Occurrences again), then clean up the sliced ones.
+        Returns the number of deleted Occurrences.
         """
         current = now if now is not None else datetime.now(UTC)
         await repo.set_series_active(

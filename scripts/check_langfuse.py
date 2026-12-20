@@ -1,7 +1,8 @@
-"""Проверка langfuse end-to-end: включить SDK, сделать один LLM-вызов, flush, найти трейс в API.
+"""Langfuse end-to-end check: enable the SDK, make one LLM call, flush, and
+find the trace in the API.
 
-Запуск: uv run python scripts/check_langfuse.py
-Коды выхода: 0 — трейс найден; 3 — ключи не заданы; 4 — трейса в API нет.
+Usage: uv run python scripts/check_langfuse.py
+Exit codes: 0 — trace found; 3 — keys not set; 4 — no trace in the API.
 """
 
 from __future__ import annotations
@@ -43,7 +44,6 @@ async def main() -> int:
     secret_key = cfg.langfuse.secret_key.get_secret_value()
     now = datetime.now(UTC)
     async with httpx.AsyncClient(timeout=30) as client:
-        # чтение: Observations API v2 (старый /api/public/traces выведен из эксплуатации)
         resp = await client.get(
             f"{cfg.langfuse.host}/api/public/v2/observations",
             params={
@@ -63,7 +63,6 @@ async def main() -> int:
         trace_id = rows[0]["traceId"]
         print(f"OK: наблюдение id={rows[0]['id']} traceId={trace_id} name={rows[0].get('name')}")
 
-        # вложенные наблюдения того же трейса — показывает иерархию span/generation
         resp2 = await client.get(
             f"{cfg.langfuse.host}/api/public/v2/observations",
             params={"traceId": trace_id, "limit": 20, "fields": "core,basic,metrics,usage"},

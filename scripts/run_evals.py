@@ -1,4 +1,4 @@
-"""Тонкий CLI поверх calendar_assistant.evals: uv run python scripts/run_evals.py."""
+"""Thin CLI over calendar_assistant.evals: uv run python scripts/run_evals.py."""
 
 from __future__ import annotations
 

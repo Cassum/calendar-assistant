@@ -52,19 +52,16 @@ TEMPLATE_DELETE_CANDIDATES = "Нашёл несколько событий:"
 TEMPLATE_DELETE_CONFIRM = "Удалить их все? Ответь «да» или «нет»."
 TEMPLATE_DELETE_DECLINED = "Хорошо, ничего не отменял."
 
-# ответ на Подтверждение: ровно одно слово, иначе реплика — обычный запрос
 _YES_WORDS = frozenset(
     {"да", "ага", "угу", "ок", "окей", "давай", "точно", "конечно", "подтверждаю", "yes", "y"}
 )
 _NO_WORDS = frozenset({"нет", "не надо", "не нужно", "не хочу", "отбой", "отмена", "no", "n"})
 
-# «в 15:00» / «в 15 часов» / «в 9 утра» — явное время в реплике
 _EXPLICIT_TIME_RE = re.compile(
     r"\b\d{1,2}:\d{2}\b|\bв\s+\d{1,2}\s*(?:час\w*|утра|дня|вечера|ночи)\b",
     re.IGNORECASE,
 )
 
-# дата или время целиком — не упоминание события: «что 22.10?» не про «22.10»
 _DATE_ONLY_RE = re.compile(
     r"^(?:сегодня|вчера|завтра|послезавтра|сейчас|"
     r"\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?|"
@@ -73,13 +70,11 @@ _DATE_ONLY_RE = re.compile(
     re.IGNORECASE,
 )
 
-# приветствие в начале реплики — не часть названия события
 _GREETING_RE = re.compile(
     r"^\s*(?:доброе утро|добрый день|добрый вечер|здравствуй\w*|привет\w*|хай)\b[,\s]*",
     re.IGNORECASE,
 )
 
-# ритм еженедельной Серии в строке Чтения — с ударением на падеж, как говорят
 _WEEKDAY_EVERY = (
     "каждый понедельник",
     "каждый вторник",
@@ -204,13 +199,13 @@ UPDATE_EXTRACT_SYSTEM = (
 
 
 class Llm(Protocol):
-    """JSON по схеме: всё, что графу нужно от llm.LLMClient."""
+    """JSON by schema: everything the graph needs from llm.LLMClient."""
 
     async def complete_json(self, *, system: str, user: str, schema: dict) -> dict: ...
 
 
 def _fmt_local(dt: datetime) -> str:
-    """Дата и время по-русски: «22.10 23:58»; год — только если он не текущий."""
+    """Date and time in Russian: «22.10 23:58»; year only when it is not the current one."""
     local = dt.astimezone(get_localzone())
     if local.year == datetime.now(get_localzone()).year:
         return local.strftime("%d.%m %H:%M")
@@ -220,7 +215,7 @@ def _fmt_local(dt: datetime) -> str:
 async def _extract_fields(
     llm: Llm, message: str, *, system: str, schema: dict, node: str
 ) -> dict:
-    """Извлечение полей из реплики; сбой LLM — пустой dict (код работает вслепую)."""
+    """Extract fields from the utterance; an LLM failure yields an empty dict (code works blind)."""
     try:
         return await llm.complete_json(
             system=system, user=_GREETING_RE.sub("", message).strip() or message, schema=schema
@@ -231,11 +226,11 @@ async def _extract_fields(
 
 
 def _offset_minutes(message: str, from_llm: int | None) -> int | None:
-    """Сдвиг Напоминания: разбор кода важнее разбора LLM.
+    """Reminder Offset: code parsing takes precedence over LLM parsing.
 
-    Код разбирает «напомни за 30 минут» безошибочно; LLM путает единицы
-    («за 12 часов» → 120). Если кода не хватило — берём разбор LLM,
-    отбросив подмену «через N минут» (это время события).
+    Code parses "remind me 30 minutes before" without error; the LLM confuses units
+    ("12 hours before" → 120). If code parsing was not enough, we take the LLM
+    result, discarding the substitution of "in N minutes" (that is event time).
     """
     explicit = explicit_offset_minutes(message)
     if explicit is not None:
@@ -244,7 +239,7 @@ def _offset_minutes(message: str, from_llm: int | None) -> int | None:
 
 
 def _reference(fields: dict) -> str | None:
-    """Упоминание события из разбора LLM; дата и время упоминанием не считаются."""
+    """Event mention from the LLM parse; date and time do not count as a mention."""
     raw = str(fields["reference"]).strip().strip(" .,!?;:") if fields.get("reference") else ""
     if not raw or _DATE_ONLY_RE.match(raw):
         return None
@@ -252,7 +247,7 @@ def _reference(fields: dict) -> str | None:
 
 
 def _candidates_reply(found: list[FoundEvent]) -> str:
-    """Список Кандидатов: Серия — одной строкой (ритмом), Событие — датой."""
+    """List of Candidates: a Series — one line (by rhythm), an Event — by date."""
     rows = "\n".join(
         f"{i}) «{e.title}» — "
         + (_series_line(e) if e.series is not None else _fmt_local(e.starts_at))
@@ -262,7 +257,7 @@ def _candidates_reply(found: list[FoundEvent]) -> str:
 
 
 def _collapse_series(found: list[FoundEvent]) -> list[FoundEvent]:
-    """Вхождения одной Серии — одна строка (ближайшее Вхождение), без дублей."""
+    """Occurrences of the same Series — one line (the nearest Occurrence), without duplicates."""
     seen: set[int] = set()
     kept: list[FoundEvent] = []
     for e in found:
@@ -275,9 +270,9 @@ def _collapse_series(found: list[FoundEvent]) -> list[FoundEvent]:
 
 
 def _pattern(freq: str, interval: int, starts_at: datetime) -> str:
-    """Ритм Серии человеческим текстом: «каждую пятницу», «по будням», «раз в 2 дня».
+    """Series rhythm as human text: "every Friday", "on weekdays", "once every 2 days".
 
-    Оставшаяся частота (daily и любая неизвестная) — ежедневная.
+    The remaining frequency (daily and any unknown) is daily.
     """
     days = _plural(interval, "день", "дня", "дней")
     if freq == FREQ_WEEKDAYS:
@@ -296,13 +291,14 @@ def _series_pattern(ref: SeriesRef, starts_at: datetime) -> str:
 
 
 def _rhythm_line(pattern: str, starts_at: datetime) -> str:
-    """Ритм и время с датой следующего Вхождения: «каждый понедельник в 10:00 (след. 05.10)»."""
+    """Rhythm and time with the date of the next Occurrence:
+    "every Monday at 10:00 (next 05.10)"."""
     local = starts_at.astimezone(get_localzone())
     return f"{pattern} в {local.strftime('%H:%M')} (след. {local.strftime('%d.%m')})"
 
 
 def _series_line(e: FoundEvent) -> str:
-    """Строка Серии без дня: ритм, время и дата следующего Вхождения."""
+    """Series line without a day: rhythm, time and date of the next Occurrence."""
     return _rhythm_line(_series_pattern(e.series, e.starts_at), e.starts_at)
 
 
@@ -328,7 +324,7 @@ def _updated_reply(u: UpdatedEvent) -> str:
 
 
 def _updated_series_reply(ref: SeriesRef, u: UpdatedSeries) -> str:
-    """Ответ на правку Серии: ритм и ближайшее Вхождение — как в Чтении."""
+    """Reply to a Series Edit: rhythm and the nearest Occurrence — as in Read."""
     local = u.next_starts_at.astimezone(get_localzone())
     pattern = _series_pattern(ref, u.next_starts_at)
     reply = (
@@ -345,7 +341,8 @@ def _deleted_reply(d: DeletedEvent) -> str:
 
 
 def _confirm_verdict(message: str) -> Literal["yes", "no"] | None:
-    """«да»/«нет» на Подтверждение; иная реплика — не ответ, обрабатывается как обычно."""
+    """'yes'/'no' to a Confirmation; any other utterance is not an answer and is
+    handled as usual."""
     text = message.strip().lower().strip(" .!?")
     if text in _YES_WORDS:
         return "yes"
@@ -363,7 +360,7 @@ def _plural(n: int, one: str, few: str, many: str) -> str:
 
 
 def _minutes(n: int) -> str:
-    """Сдвиг Напоминания словами: «2 минуты», «5 минут», «21 минуту»."""
+    """Reminder Offset in words: "2 minutes", "5 minutes", "21 minutes"."""
     return f"{n} {_plural(n, 'минуту', 'минуты', 'минут')}"
 
 
@@ -389,15 +386,16 @@ def _confirm_reply(found: list[FoundEvent], *, series_grouped: bool = False) -> 
 
 
 def _deleted_series_reply(title: str, ref: SeriesRef, starts_at: datetime) -> str:
-    """Ответ на Отмену Серии: ритм без дат — серия погашена, Вхождений больше не будет."""
+    """Reply to a Series Cancellation: rhythm without dates — the series is deactivated,
+    there will be no more Occurrences."""
     return f"Отменил повторяющееся событие: «{title}» — {_series_pattern(ref, starts_at)}."
 
 
 def _deleted_selection_reply(display: list[FoundEvent]) -> str:
-    """Ответ после Подтверждения: Серии — по одной строке (ритмом), События — датами.
+    """Reply after a Confirmation: Series — one line each (by rhythm), Events — by dates.
 
-    Показываем то же, что спрашивали на подтверждении: погашенные Серии ритмом,
-    а не каждым Вхождением по отдельности.
+    We show the same thing we asked about during confirmation: deactivated Series
+    by rhythm, not each Occurrence separately.
     """
     rows = [
         f"«{e.title}» — "
@@ -436,11 +434,11 @@ def _has_explicit_time(message: str) -> bool:
 
 
 def _keep_time_of_day(new_dt: datetime, previous: datetime) -> datetime:
-    """Дата без времени («на завтра») → у события остаётся прежнее время суток.
+    """Date without time ("for tomorrow") → the event keeps its previous time of day.
 
-    Обе даты aware-UTC; часы копируются в локальном кадре: в UTC ночные
-    события (локальный час < сдвига пояса) перепрыгивали через полночь
-    и получали лишний/минус день.
+    Both dates are aware-UTC; the hours are copied in the local frame: in UTC,
+    night events (local hour < timezone offset) jumped across midnight and
+    gained/lost a day.
     """
     local_tz = get_localzone()
     new_local = new_dt.astimezone(local_tz)
@@ -455,11 +453,11 @@ def _keep_time_of_day(new_dt: datetime, previous: datetime) -> datetime:
 
 
 def _keep_weekday(new_dt: datetime, previous: datetime) -> datetime:
-    """День недели не назван → оставляем прежний (день Серии), время — из new_dt.
+    """Weekday not named → keep the previous one (the Series day), time — from new_dt.
 
-    Обе даты aware-UTC; день недели считаем в локальном кадре: сдвиг идёт
-    календарными днями, поэтому ритм Серии (понедельник — понедельник)
-    не поедет на день разбора реплики.
+    Both dates are aware-UTC; the weekday is computed in the local frame: the
+    shift goes by calendar days, so the Series rhythm (Monday — Monday) does not
+    drift to the day the utterance was parsed.
     """
     local_tz = get_localzone()
     new_local = new_dt.astimezone(local_tz)
@@ -471,7 +469,8 @@ def _keep_weekday(new_dt: datetime, previous: datetime) -> datetime:
 
 @dataclass(frozen=True)
 class PendingDelete:
-    """Кандидаты Отмены, ждущие Подтверждения: списком Событий и Сериями под гашение."""
+    """Cancellation Candidates awaiting Confirmation: as a list of Events and as Series to
+    deactivate."""
 
     event_ids: tuple[int, ...]
     series_ids: tuple[int, ...] = ()
@@ -487,11 +486,9 @@ def build_graph(
     layer_name: str,
     date_parser: DateParser | None = None,
 ):
-    """Собрать граф: route → create/read/update/delete + unrecognized (Шаблонные реплики)."""
+    """Assemble the graph: route → create/read/update/delete + unrecognized (template replies)."""
 
-    # chat_id → Кандидаты, ждущие Подтверждения («да»/«нет») на массовую Отмену
     pending_deletes: dict[int, PendingDelete] = {}
-    # разбор даты/времени: по умолчанию код, в проде — гибрид (код + отдельный LLM)
     parser: DateParser = date_parser or CodeDateParser()
 
     async def route_node(state: GraphState) -> GraphState:
@@ -499,7 +496,6 @@ def build_graph(
         if chat_id in pending_deletes:
             verdict = _confirm_verdict(state["message"])
             if verdict is None:
-                # реплика — не ответ на Подтверждение: выборка отменяется, ждём заново
                 pending_deletes.pop(chat_id, None)
                 log.info("delete_confirm.stale", chat_id=chat_id)
             else:
@@ -613,7 +609,6 @@ def build_graph(
             log.info("update_event.not_found", message=message)
             return {"reply": TEMPLATE_NOT_FOUND}
         series_ids = [e.series.series_id for e in found if e.series is not None]
-        # Серия — единая сущность: правится целиком, по одному Вхождению не бывает
         whole_series = (
             bool(series_ids) and len(series_ids) == len(found) and len(set(series_ids)) == 1
         )
@@ -628,7 +623,6 @@ def build_graph(
             new_dt = _keep_time_of_day(new_dt, event.starts_at)
         if whole_series:
             if new_dt is not None and not parsed.has_date:
-                # день не назван — Серия сохраняет свой день недели, меняется время
                 new_dt = _keep_weekday(new_dt, event.starts_at)
             try:
                 updated = await tools.update_series(
@@ -688,15 +682,10 @@ def build_graph(
         if not found:
             log.info("delete_event.not_found", message=message)
             return {"reply": TEMPLATE_NOT_FOUND}
-        # Отмена гасит Серию целиком — точечной отмены Вхождения не бывает:
-        # иначе догенерация воскресила бы его заново
         display = _collapse_series(found)
-        # Кандидат считается по строкам после свёртки: Вхождения одной Серии —
-        # один Кандидат, спрашивать подтверждение в их числе не о чем
         mass = len(display) > 1
         series_ids = tuple(dict.fromkeys(e.series.series_id for e in found if e.series))
         if mass:
-            # выборка: показываем Кандидатов и ждём Подтверждения, не угадываем
             pending_deletes[chat_id] = PendingDelete(
                 event_ids=tuple(e.event_id for e in found),
                 series_ids=series_ids,
@@ -731,7 +720,8 @@ def build_graph(
         return {"reply": _deleted_reply(deleted)}
 
     async def _delete_pending(chat_id: int) -> GraphState:
-        """Подтверждение получено — гасим Серии выборки и отменяем Кандидаты каскадом."""
+        """Confirmation received — deactivate the Selection's Series and cancel the Candidates
+        as a cascade."""
         pending = pending_deletes.pop(chat_id, None)
         if pending is None or not pending.event_ids:
             log.info("delete_event.confirm_empty", chat_id=chat_id)
@@ -764,7 +754,6 @@ def build_graph(
             series=len(pending.series_ids),
         )
         if pending.series_ids:
-            # выборка без дня: гасили Серии — показываем их ритмом, а не Вхождениями
             return {"reply": _deleted_selection_reply(list(pending.display))}
         return {"reply": _deleted_many_reply(deleted)}
 

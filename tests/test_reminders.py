@@ -56,7 +56,7 @@ async def _statuses(factory: SessionFactory) -> list[tuple[str, int]]:
 async def test_due_reminder_is_sent(tmp_path):
     engine, factory = await _db(tmp_path)
     await _make_due(factory, fire_at=NOW - timedelta(minutes=5))
-    await _make_due(factory, fire_at=NOW + timedelta(hours=1))  # ещё не время
+    await _make_due(factory, fire_at=NOW + timedelta(hours=1))
 
     bot = FakeBot()
     handled = await send_due_reminders(bot, factory, max_attempts=3, now=NOW)

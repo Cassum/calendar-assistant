@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import (
 def create_engine_and_sessions(
     database_url: str,
 ) -> tuple[AsyncEngine, async_sessionmaker[AsyncSession]]:
-    """Один engine на процесс; WAL — pragma на connect, а не в коде репозиториев."""
+    """One engine per process; WAL is a pragma on connect, not in repository code."""
     engine = create_async_engine(database_url)
     if engine.dialect.name == "sqlite":
 

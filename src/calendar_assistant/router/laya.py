@@ -16,12 +16,6 @@ INSTRUCTIONS = (
     "Какую задачу выполняет сообщение пользователя Telegram-бота календаря "
     "и напоминаний?"
 )
-# Критерии подобраны локальным прогоном на 16 репликах (13/16 против 11/16
-# до правки): короткие формулировки и точные фразы-примеры в каждой метке —
-# вопросные формы («что в пятницу», «какие события сохранены?») уходили
-# в unrecognized, а без фраз-примеров у приветствий read перетягивал «привет».
-# Известный потолок: «встреча с Иваном завтра в 15:00» (без глагола) и
-# «напомни купить кота» на грани порога — нужна калибровка на evals (ADR 0002).
 CRITERIA = {
     "create_event": (
         "создать, запланировать новое событие или напоминание; "
@@ -42,10 +36,10 @@ CRITERIA = {
 
 
 class LayaRouter:
-    """Роутер на laya (System 1, CPU, вне VRAM).
+    """Router on laya (System 1, CPU, outside VRAM).
 
-    Грузится только multilingual-чекпоинт (~0.6 ГБ, качается при первом запуске).
-    predict — синхронный и CPU-bound, поэтому в asyncio.to_thread.
+    Only the multilingual checkpoint is loaded (~0.6 GB, downloaded on first run).
+    predict is synchronous and CPU-bound, hence asyncio.to_thread.
     """
 
     def __init__(self, agent=None, model_id: str = "convaiinnovations/laya"):

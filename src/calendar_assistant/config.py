@@ -10,20 +10,18 @@ from pydantic import BaseModel, Field, SecretStr, ValidationError, model_validat
 
 
 class ConfigError(RuntimeError):
-    """Конфигурация неполная или некорректна — падаем сразу при старте, а не посреди работы."""
+    """Configuration is incomplete or invalid — fail immediately at startup, not mid-operation."""
 
 
 class BotConfig(BaseModel):
     token: SecretStr
 
 
-# Дефолтные адреса OpenAI-совместимого API по провайдерам
 _DEFAULT_BASE_URLS: dict[str, str] = {
     "openai": "https://api.openai.com/v1",
     "ollama": "http://localhost:11434/v1",
     "yandex": "https://ai.api.cloud.yandex.net/v1",
 }
-# Ollama ключ не проверяет, но SDK требует непустую строку
 _OLLAMA_DUMMY_KEY = "ollama"
 
 
@@ -33,17 +31,13 @@ class LLMConfig(BaseModel):
     model: str
     temperature: float = 0.1
     api_key: SecretStr = SecretStr("")
-    # ID папки Яндекс Облака — только для yandex: собирается в URI модели gpt://<folder>/<model>/latest
     folder_id: str = ""
-    # внешний таймаут одного вызова LLM, секунды (провайдеры подвешивают ответы)
     timeout: float = 90.0
 
     @model_validator(mode="after")
     def _provider_defaults(self) -> LLMConfig:
         if not self.base_url:
             self.base_url = _DEFAULT_BASE_URLS[self.provider]
-        # Yandex: model в конфиге — название, полный URI gpt://<folder>/<model>/latest
-        # собираем сами; заданный полный URI оставляем как есть (идемпотентно)
         if self.provider == "yandex" and not self.model.startswith("gpt://"):
             if not self.folder_id:
                 raise ValueError(
@@ -68,8 +62,6 @@ class RouterConfig(BaseModel):
 
 
 class DatesConfig(BaseModel):
-    # разбор даты: "hybrid" — код берёт своё, LLM дочитывает незнакомые форматы;
-    # "code" — только код; "llm" — только отдельный вызов LLM
     layer: Literal["hybrid", "code", "llm"] = "hybrid"
 
 
@@ -94,7 +86,6 @@ class Config(BaseModel):
     langfuse: LangfuseConfig = LangfuseConfig()
     database_url: str = "sqlite+aiosqlite:///./calendar.db"
     log_level: str = "INFO"
-    # куда писать JSON-логи помимо stdout; "" — только stdout
     log_file: str = "bot.log"
 
     @property
@@ -132,7 +123,6 @@ def load_config(path: str | Path = "config.yaml") -> Config:
             'допустимы: "openai" | "ollama" | "yandex"'
         )
     if provider == "ollama":
-        # Ollama работает без ключа; LLM_API_KEY игнорируется
         llm_raw.setdefault("api_key", _OLLAMA_DUMMY_KEY)
     else:
         llm_raw["api_key"] = _require_env("LLM_API_KEY")
@@ -140,12 +130,8 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         public_key=_optional_env("LANGFUSE_PUBLIC_KEY"),
         secret_key=_optional_env("LANGFUSE_SECRET_KEY"),
     )
-    # YANDEX_FOLDER_ID (Docker/CI) перекрывает config.yaml только когда задан —
-    # локально достаточно folder_id в самом yaml
     if provider == "yandex" and (env_folder := _optional_env("YANDEX_FOLDER_ID")):
         llm_raw["folder_id"] = env_folder
-    # Env-переопределения для Docker: путь БД внутри контейнера и ollama на хосте.
-    # В .env их не держим — локальный запуск должен идти с дефолтами из config.yaml.
     if database_url := _optional_env("DATABASE_URL"):
         raw["database_url"] = database_url
     if base_url := _optional_env("LLM_BASE_URL"):

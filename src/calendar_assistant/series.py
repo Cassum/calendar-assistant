@@ -1,9 +1,9 @@
-"""Нарезка Серии в Вхождения: чистая детерминированная логика, как даты — не LLM.
+"""Slicing a Series into Occurrences: pure deterministic logic, like dates — not the LLM.
 
-Якорь — aware UTC момент первого вхождения, но день недели и время суток
-важны по местному часу, поэтому нарезка идёт в локальном кадре: в UTC ночные
-вхождения перепрыгивают через полночь, а после перевода часов время суток
-урезывает (урок _keep_time_of_day).
+The anchor is an aware UTC moment of the first Occurrence, but the weekday and
+time of day matter in local time, so slicing happens in the local frame: in UTC
+night occurrences jump across midnight, and after a clock change the time of day
+gets clipped (lesson of _keep_time_of_day).
 """
 
 from __future__ import annotations
@@ -15,12 +15,10 @@ from tzlocal import get_localzone
 from calendar_assistant.db.models import FREQ_DAILY, FREQ_WEEKDAYS, FREQ_WEEKLY
 from calendar_assistant.db.repo import as_utc
 
-# горизонт ленивой нарезки: юзер спросил → бот дотянул вхождения на 4 недели
 HORIZON = timedelta(weeks=4)
 
 _STEP_DAYS = {FREQ_DAILY: 1, FREQ_WEEKLY: 7, FREQ_WEEKDAYS: 1}
 
-# слот recurrence приходит из LLM: каноничные значения + очевидные синонимы
 _FREQ_ALIASES = {
     "daily": FREQ_DAILY,
     "day": FREQ_DAILY,
@@ -35,10 +33,10 @@ _FREQ_ALIASES = {
 
 
 def parse_recurrence(recurrence: object) -> tuple[str, int] | None:
-    """Слот recurrence из разбора LLM: пара (частота, шаг) либо None.
+    """The recurrence slot from the LLM parse: a (frequency, step) pair or None.
 
-    Мусор, неизвестная частота или пустой объект — Серии нет, событие разовое:
-    лучше один раз забыть повторение, чем сохранить ложное.
+    Garbage, an unknown frequency or an empty object — there is no Series, the
+    event is one-off: better to forget a repetition once than to store a false one.
     """
     if not isinstance(recurrence, dict):
         return None
@@ -61,9 +59,9 @@ def first_occurrence(
     *,
     tz: tzinfo | None = None,
 ) -> datetime:
-    """Первое Вхождение Серии: сам якорь либо ближайший подходящий день.
+    """The first Occurrence of the Series: the anchor itself or the nearest matching day.
 
-    Сб/вс якоря у weekdays уходит на понедельник — «по будням» не субботит.
+    A Sat/Sun anchor for weekdays moves to Monday — «по будням» doesn't do Saturdays.
     """
     found = expand_series(anchor, freq, interval, until=anchor + HORIZON, tz=tz)
     return found[0]
@@ -78,11 +76,11 @@ def expand_series(
     after: datetime | None = None,
     tz: tzinfo | None = None,
 ) -> list[datetime]:
-    """Вхождения Серии в окне (after, until] — aware UTC, по возрастанию.
+    """Occurrences of the Series in the window (after, until] — aware UTC, ascending.
 
-    after — уже нарезанное (граница строгая, якорь входит, когда after=None);
-    until — горизонт включительно. interval<1 считается за 1; у weekdays
-    interval — шаг по будням (1 → все пн-пт). Неизвестная частота — ошибка.
+    after — already sliced (strict boundary; the anchor is included when after=None);
+    until — the horizon inclusive. interval < 1 counts as 1; for weekdays
+    interval is the step over weekdays (1 → all Mon-Fri). Unknown frequency is an error.
     """
     try:
         step_days = _STEP_DAYS[freq]

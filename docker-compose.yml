@@ -1,9 +1,3 @@
-# Локальная установка: бот в контейнере, БД и HF-кэш в именованных volume'ах.
-#
-# LLM_BASE_URL НЕ задаёт дефолт: он нужен только когда ollama работает на хосте,
-# а провайдер в config.yaml — ollama. Запуск с ollama-on-host:
-#   LLM_BASE_URL=http://host.docker.internal:11434/v1 docker compose up -d
-# Для облачного LLM (openrouter/openai) переменную не задавай — работает как есть.
 services:
   bot:
     build: .
@@ -11,17 +5,14 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      # Переводим БД в volume: локальный calendar.db в контейнере жил бы в слое и терялся бы
       DATABASE_URL: ${DATABASE_URL:-sqlite+aiosqlite:////app/data/calendar.db}
       TZ: ${TZ:-Europe/Moscow}
       LLM_BASE_URL: ${LLM_BASE_URL:-}
     volumes:
       - bot-data:/app/data
-      # laya качает HF-энкодер при первом старте — держим кэш вне слоёв образа
       - hf-cache:/root/.cache/huggingface
       - ./config.yaml:/app/config.yaml:ro
     extra_hosts:
-      # Linux-хост: ollama на хосте достижима; на Docker Desktop (Windows/macOS) есть из коробки
       - "host.docker.internal:host-gateway"
 
 volumes:

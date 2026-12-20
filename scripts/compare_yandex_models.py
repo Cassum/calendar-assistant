@@ -1,9 +1,9 @@
-"""Сравнение моделей Yandex AI Studio на evals-кейсах: качество, токены, цена.
+"""Compare Yandex AI Studio models on eval cases: quality, tokens, price.
 
-Запуск (ключ в .env как LLM_API_KEY, folder_id — в FOLDER_ID ниже):
+Usage (key in .env as LLM_API_KEY, folder_id in FOLDER_ID below):
     uv run python scripts/compare_yandex_models.py [--limit N]
 
-Результат: docs/research/yandex-models-comparison.md + отчёт по каждой модели рядом.
+Result: docs/research/yandex-models-comparison.md + a report for each model alongside.
 """
 
 from __future__ import annotations
@@ -25,13 +25,13 @@ from calendar_assistant.logs import setup_logging
 
 FOLDER_ID = "b1g561vnv0h1homevrm1"
 OUT_DIR = Path("docs/research")
-# Yandex AI Studio отвечает медленно (~45 с на вызов) — таймаут с запасом
 MODEL_TIMEOUT_SECONDS = 120.0
 
 
 @dataclass(frozen=True)
 class PricedModel:
-    """Модель AI Studio с тарифом: $ за 1000 токенов без НДС (pricing policy, октябрь 2026)."""
+    """AI Studio model with pricing: $ per 1000 tokens excluding VAT
+    (pricing policy, October 2026)."""
 
     name: str
     model_uri: str
@@ -56,7 +56,7 @@ MODELS = [
 
 
 class UsageTracker:
-    """Суммирует токены всех вызовов create (включая ретраи и json_schema-деградации)."""
+    """Sum tokens across all create calls (including retries and json_schema degradations)."""
 
     def __init__(self, client: LLMClient):
         self.prompt_tokens = 0
@@ -90,11 +90,10 @@ class RunResult:
 
 
 def _llm_block(model: PricedModel) -> dict:
-    """llm-блок конфига: одна форма и для yaml, и для прямой сборки LLMConfig."""
+    """llm block of the config: one shape for both yaml and direct LLMConfig construction."""
     return {
         "provider": "yandex",
         "folder_id": FOLDER_ID,
-        # model — название; URI gpt://<folder>/<model>/latest собирается в конфиге
         "model": model.name,
         "temperature": 0.1,
         "timeout": MODEL_TIMEOUT_SECONDS,
@@ -102,7 +101,8 @@ def _llm_block(model: PricedModel) -> dict:
 
 
 def _run_config(base: dict, model: PricedModel) -> dict:
-    """Копия базового конфига с подменой llm-блока и роутером на LLM (тестируем модели, не laya)."""
+    """Copy of the base config with the llm block replaced and the router set to LLM
+    (we test models, not laya)."""
     cfg = dict(base)
     cfg["llm"] = _llm_block(model)
     cfg["router"] = {"layer": "llm", "threshold": 0.25}

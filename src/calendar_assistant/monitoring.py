@@ -13,7 +13,7 @@ _client: Any = None
 
 
 class _NoopObs:
-    """Заглушка, когда трейсы выключены: API тот же, сетевых вызовов нет."""
+    """Stub when traces are disabled: same API, no network calls."""
 
     def update(self, **_: Any) -> None:
         return None
@@ -23,14 +23,14 @@ class _NoopObs:
 
 
 def setup_langfuse(cfg: LangfuseConfig) -> bool:
-    """Голая обвязка SDK: инициализация только при заданных ключах.
+    """Bare SDK wiring: initialize only when keys are provided.
 
-    False — трейсы выключены (ключи в .env отсутствуют), всё ниже работает no-op.
+    False — traces are disabled (keys are absent from .env), everything below works no-op.
     """
     global _client
     if cfg.public_key is None or cfg.secret_key is None:
         return False
-    from langfuse import Langfuse  # лениво: тяжёлый OTel-импорт только при включении
+    from langfuse import Langfuse
 
     _client = Langfuse(
         public_key=cfg.public_key.get_secret_value(),
@@ -60,7 +60,7 @@ def _observation(kind: str, name: str, **kwargs: Any) -> Iterator[Any]:
 
 
 def span(name: str, *, input: Any = None) -> Any:
-    """Span верхнего уровня (сообщение пользователя) — корень трейса."""
+    """Top-level span (user message) — the root of the trace."""
     return _observation("span", name, input=input)
 
 
@@ -71,7 +71,7 @@ def generation(
     model: str | None = None,
     usage_details: dict | None = None,
 ) -> Any:
-    """Один вызов LLM: latency берётся из трейса, вход/выход и usage — наши."""
+    """A single LLM call: latency is taken from the trace, input/output and usage are ours."""
     return _observation(
         "generation",
         name,

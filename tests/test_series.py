@@ -89,7 +89,7 @@ class TestExpandDaily:
 
 class TestExpandWeekly:
     def test_keeps_weekday_of_anchor(self):
-        anchor = _utc(datetime(2026, 10, 5, 10, 0), MOSCOW)  # понедельник
+        anchor = _utc(datetime(2026, 10, 5, 10, 0), MOSCOW)
         got = expand_series(
             anchor, "weekly", 1, until=_utc(datetime(2026, 11, 2, 10, 0), MOSCOW), tz=MOSCOW
         )
@@ -110,7 +110,7 @@ class TestExpandWeekly:
 
 class TestExpandWeekdays:
     def test_weekend_skipped(self):
-        anchor = _utc(datetime(2026, 10, 2, 10, 0), MOSCOW)  # пятница
+        anchor = _utc(datetime(2026, 10, 2, 10, 0), MOSCOW)
         got = expand_series(
             anchor, "weekdays", 1, until=_utc(datetime(2026, 10, 12, 10, 0), MOSCOW), tz=MOSCOW
         )
@@ -118,14 +118,14 @@ class TestExpandWeekdays:
         assert _local_hours(got, MOSCOW) == [10] * len(got)
 
     def test_weekend_anchor_starts_monday(self):
-        anchor = _utc(datetime(2026, 10, 3, 10, 0), MOSCOW)  # суббота
+        anchor = _utc(datetime(2026, 10, 3, 10, 0), MOSCOW)
         got = expand_series(
             anchor, "weekdays", 1, until=_utc(datetime(2026, 10, 5, 10, 0), MOSCOW), tz=MOSCOW
         )
         assert got == [_utc(datetime(2026, 10, 5, 10, 0), MOSCOW)]
 
     def test_interval_takes_every_second_weekday(self):
-        anchor = _utc(datetime(2026, 10, 5, 10, 0), MOSCOW)  # понедельник
+        anchor = _utc(datetime(2026, 10, 5, 10, 0), MOSCOW)
         got = expand_series(
             anchor, "weekdays", 2, until=_utc(datetime(2026, 10, 16, 10, 0), MOSCOW), tz=MOSCOW
         )
@@ -148,7 +148,7 @@ class TestLocalFrame:
         assert got[2] == _utc(datetime(2026, 3, 29, 10, 0), BERLIN)
 
     def test_midnight_occurrence_does_not_drift(self):
-        """Ночные вхождения: в UTC шаг сдвинул бы время суток после перевода часов."""
+        """Night occurrences: in UTC, the step would shift the time of day after a clock change."""
         anchor = _utc(datetime(2026, 3, 27, 0, 30), BERLIN)
         got = expand_series(
             anchor, "daily", 1, until=_utc(datetime(2026, 3, 31, 0, 30), BERLIN), tz=BERLIN
@@ -193,12 +193,12 @@ class TestParseRecurrence:
 
 class TestFirstOccurrence:
     def test_weekday_anchor_is_itself(self):
-        anchor = _utc(datetime(2026, 10, 5, 10, 0), MOSCOW)  # понедельник
+        anchor = _utc(datetime(2026, 10, 5, 10, 0), MOSCOW)
         assert first_occurrence(anchor, "weekly", 1, tz=MOSCOW) == anchor
         assert first_occurrence(anchor, "daily", 1, tz=MOSCOW) == anchor
 
     def test_weekend_anchor_jumps_to_monday_for_weekdays(self):
-        anchor = _utc(datetime(2026, 10, 3, 12, 0), MOSCOW)  # суббота
+        anchor = _utc(datetime(2026, 10, 3, 12, 0), MOSCOW)
         got = first_occurrence(anchor, "weekdays", 1, tz=MOSCOW)
         assert got == _utc(datetime(2026, 10, 5, 12, 0), MOSCOW)
         assert got.astimezone(MOSCOW).weekday() == 0
@@ -208,15 +208,14 @@ class TestFirstOccurrence:
         assert first_occurrence(anchor, "daily", 1, tz=MOSCOW) == anchor
 
     def test_weekend_anchor_kept_for_weekly(self):
-        anchor = _utc(datetime(2026, 10, 3, 12, 0), MOSCOW)  # суббота
+        anchor = _utc(datetime(2026, 10, 3, 12, 0), MOSCOW)
         assert first_occurrence(anchor, "weekly", 1, tz=MOSCOW) == anchor
 
 
 class TestAnchorFromPhrase:
-    """Якорь Серии берётся из даты реплики: день недели тянется в ритм."""
+    """The Series anchor comes from the message date: the weekday carries into the rhythm."""
 
     def test_plural_weekday_phrase_slices_on_that_weekday(self):
-        # регресс: «по понедельникам» не читался как понедельник — серия ехала по четвергам
         anchor = extract_event_datetime(
             "по понедельникам в 13:00", now=datetime(2026, 10, 21, 12, 0)
         )

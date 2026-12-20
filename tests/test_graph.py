@@ -98,7 +98,7 @@ class FakeRouter:
 
 
 class FakeLlm:
-    """Только complete_json: если respond-нода зовёт текст — упадёт AttributeError."""
+    """Only complete_json: if a respond node asks for text, it will fail with AttributeError."""
 
     def __init__(self, *, fields=None, json_error=False):
         self._fields = fields if fields is not None else {
@@ -226,7 +226,7 @@ class FakeTools:
 
 
 class FakeDateParser:
-    """Разбор даты по заранее заданному моменту — вместо разбора текста."""
+    """Date parsing from a pre-set moment — instead of parsing the text."""
 
     def __init__(self, dt=None):
         self._dt = dt
@@ -296,13 +296,14 @@ async def test_low_confidence_routed_to_unrecognized():
 async def test_extract_llm_error_still_creates_event():
     graph = _graph(_route(NODE_CREATE_EVENT), llm=FakeLlm(json_error=True))
     result = await graph.ainvoke({"message": EXAMPLE, "chat_id": 1})
-    assert result["title"] == "Встреча"  # fallback из кода
+    assert result["title"] == "Встреча"
     assert result["event_id"] == 1
     assert result["reply"].startswith("Записал: «Встреча»")
 
 
 async def test_respond_is_template_without_llm_call():
-    """respond не зовёт LLM: у FakeLlm нет complete_text — вызов упал бы с AttributeError."""
+    """respond does not call the LLM: FakeLlm has no complete_text — a call would fail with
+    AttributeError."""
     graph = _graph(_route(NODE_CREATE_EVENT))
     result = await graph.ainvoke({"message": EXAMPLE, "chat_id": 1})
     starts_local = _fmt_local(result["starts_at"])
@@ -356,7 +357,7 @@ async def test_unknown_freq_creates_single_event():
 
 
 async def test_weekend_anchor_shows_first_occurrence():
-    """«По будням» с субботним якорем: в ответе и в инструменте — понедельник."""
+    """\"On weekdays\" with a Saturday anchor: Monday in both the reply and the tool."""
     saturday = datetime(2026, 10, 3, 12, 0, tzinfo=UTC)
     tools = FakeTools()
     graph = _graph(
@@ -375,7 +376,8 @@ async def test_weekend_anchor_shows_first_occurrence():
 
 
 async def test_create_series_reply_shows_weekly_rhythm():
-    """Ответ на создание Серии — ритмом как в Чтении, а не датой одного Вхождения."""
+    """The reply to creating a Series uses the rhythm as in a Read, not the date of one
+    Occurrence."""
     graph = _graph(
         _route(NODE_CREATE_EVENT),
         llm=FakeLlm(fields=_recurrence_fields("weekly")),
@@ -416,7 +418,7 @@ async def test_read_many_candidates_numbered():
 
 
 async def test_read_groups_series_occurrences_into_one_line():
-    """Без дня Серия — одной строкой: ритм и следующее Вхождение, без дублей."""
+    """Without a day, a Series is one line: rhythm and next Occurrence, no duplicates."""
     graph = _graph(_route(NODE_READ_EVENTS), tools=FakeTools(found=FOUND_SERIES))
     result = await graph.ainvoke({"message": "что у меня", "chat_id": 42})
     local = FOUND_SERIES[0].starts_at.astimezone(get_localzone())
@@ -430,7 +432,7 @@ async def test_read_groups_series_occurrences_into_one_line():
 
 
 async def test_read_with_day_keeps_occurrences_separate():
-    """Явный день — обычные строки с датой: «следующее» тут ни при чём."""
+    """An explicit day — ordinary lines with a date: "next" has nothing to do here."""
     graph = _graph(_route(NODE_READ_EVENTS), tools=FakeTools(found=FOUND_SERIES))
     result = await graph.ainvoke({"message": "покажи 05.10.2026", "chat_id": 42})
     assert "каждый понедельник" not in result["reply"]
@@ -494,7 +496,8 @@ async def test_read_passes_day_and_reference_to_tools():
 
 
 class TestReferenceGuard:
-    """Дата и время — не упоминание события: «что 22.10?» не про «22.10»."""
+    """A date and time are not an event mention: asking \"what about 22.10?\" is not a
+    reference to \"22.10\"."""
 
     def test_numeric_date_is_not_a_reference(self):
         assert _reference({"reference": "22.10"}) is None
@@ -524,7 +527,7 @@ class TestReferenceGuard:
 
 
 class RecordingLlm(FakeLlm):
-    """Запоминает, что ушло в LLM: приветствие должно быть срезано."""
+    """Records what was sent to the LLM: the greeting must be stripped."""
 
     def __init__(self, *, fields=None):
         super().__init__(fields=fields)
@@ -536,7 +539,7 @@ class RecordingLlm(FakeLlm):
 
 
 class TestExtractionCleanup:
-    """Приветствие не часть названия, сдвиг напоминания разбирает код."""
+    """The greeting is not part of the title; the code parses the reminder offset."""
 
     async def test_greeting_is_cut_before_extraction(self):
         llm = RecordingLlm(fields={"title": "Созвон", "reminder_offset_minutes": None})
@@ -565,7 +568,7 @@ class TestExtractionCleanup:
 
 
 async def test_update_moves_event_and_keeps_time_without_explicit_time():
-    """«на завтра» без времени — время суток остаётся прежним (в локальном кадре)."""
+    """\"for tomorrow\" without a time — the time of day stays the same (in the local frame)."""
     tomorrow = datetime(2026, 10, 26, 12, 0, tzinfo=UTC)
     llm = FakeLlm(fields=UPDATE_FIELDS)
     tools = FakeTools()
@@ -658,13 +661,13 @@ class TestUpdateSeries:
         local = get_localzone()
         moved = call["starts_at"].astimezone(local)
         prev_local = FOUND_SERIES[0].starts_at.astimezone(local)
-        assert moved.weekday() == 4  # якорь уехал на пятницу
-        assert moved.hour == prev_local.hour  # время суток удержано
+        assert moved.weekday() == 4
+        assert moved.hour == prev_local.hour
         assert result["reply"].startswith("Изменил повторяющееся событие: «Стендап»")
         assert "след." in result["reply"]
 
     async def test_single_occurrence_still_edits_the_series(self):
-        """Одиночный Кандидат-Вхождение — не повод править строку events."""
+        """A single Occurrence Candidate is no reason to edit the events row."""
         llm = FakeLlm(fields=UPDATE_FIELDS)
         tools = FakeTools(found=[FOUND_SERIES[0]])
         graph = _graph(_route(NODE_UPDATE_EVENT), llm=llm, tools=tools)
@@ -677,14 +680,14 @@ class TestUpdateSeries:
         assert result["reply"].startswith("Изменил повторяющееся событие:")
 
     async def test_time_only_edit_keeps_weekday(self):
-        """«измени время на 14:30» без дня — Серия сохраняет свой день недели."""
+        """\"change the time to 14:30\" without a day — the Series keeps its weekday."""
         llm = FakeLlm(fields=UPDATE_FIELDS)
         tools = FakeTools(found=FOUND_SERIES[:2])
         graph = _graph(_route(NODE_UPDATE_EVENT), llm=llm, tools=tools)
         result = await graph.ainvoke({"message": "измени время на 14:30", "chat_id": 42})
         call = tools.series_update_calls[0]
         moved = call["starts_at"].astimezone(get_localzone())
-        assert moved.weekday() == 0  # понедельник — как у Серии, а не как у «завтра»
+        assert moved.weekday() == 0
         assert (moved.hour, moved.minute) == (14, 30)
         assert "каждый понедельник в 14:30" in result["reply"]
 
@@ -707,7 +710,6 @@ class TestUpdateSeries:
             {"message": "перенести стендап на пятницу", "chat_id": 42}
         )
         assert result["reply"].startswith(TEMPLATE_AMBIGUOUS)
-        # серия свёрнута в одну строку, обычное событие — второй
         assert "1) «Стендап» — каждый понедельник" in result["reply"]
         assert "2) «Встреча с Иваном» — 05.10 15:00" in result["reply"]
         assert tools.update_calls == [] and tools.series_update_calls == []
@@ -732,7 +734,7 @@ class TestUpdateSeries:
 
 
 class TestKeepTimeOfDay:
-    """Ночные семена: раньше часы копировались в UTC и двигали день на ±1."""
+    """Night seeds: previously the clock time was copied in UTC and shifted the day by ±1."""
 
     @pytest.fixture(autouse=True)
     def _moscow(self, monkeypatch):
@@ -803,7 +805,7 @@ async def test_delete_confirmed_deletes_whole_selection():
     graph = _graph(_route(NODE_DELETE_EVENT), tools=tools, router=router)
     await graph.ainvoke({"message": "удали все события", "chat_id": 42})
     result = await graph.ainvoke({"message": "Да!", "chat_id": 42})
-    assert router.messages == ["удали все события"]  # ответ на Подтверждение — не роутинг
+    assert router.messages == ["удали все события"]
     assert tools.delete_calls == [
         {"telegram_id": 42, "event_id": FOUND_ONE.event_id},
         {"telegram_id": 42, "event_id": FOUND_TWO.event_id},
@@ -854,7 +856,7 @@ async def test_delete_save_error_template():
 
 class TestDeleteSeries:
     async def test_one_series_many_occurrences_deletes_without_confirmation(self):
-        """Вхождения одной Серии — один Кандидат: подтверждение не спрашиваем."""
+        """Occurrences of one Series are one Candidate: we do not ask for confirmation."""
         tools = FakeTools(found=FOUND_SERIES[:2])
         graph = _graph(_route(NODE_DELETE_EVENT), tools=tools)
         result = await graph.ainvoke({"message": "отмени стендап", "chat_id": 42})
@@ -907,7 +909,8 @@ class TestDeleteSeries:
         assert result["reply"].startswith("Отменил повторяющееся событие: «Стендап»")
 
     async def test_explicit_day_gases_series(self):
-        """Отмена с явным днём тоже гасит Серию целиком — точечной отмены не бывает."""
+        """Cancellation with an explicit day also deactivates the Series entirely — there is
+        no point cancellation."""
         tools = FakeTools(found=[FOUND_SERIES[0]])
         graph = _graph(_route(NODE_DELETE_EVENT), tools=tools)
         result = await graph.ainvoke(
@@ -920,7 +923,8 @@ class TestDeleteSeries:
         assert result["reply"].startswith("Отменил повторяющееся событие: «Стендап»")
 
     async def test_explicit_day_gases_series_in_mass_cancel(self):
-        """Массовая Отмена гасит Серию целиком — иначе догенерация воскресит её."""
+        """Mass Cancellation deactivates the Series entirely — otherwise lazy generation
+        would resurrect it."""
         tools = FakeTools(found=FOUND_SERIES)
         router = FakeRouter(_route(NODE_DELETE_EVENT))
         graph = _graph(_route(NODE_DELETE_EVENT), tools=tools, router=router)
@@ -933,7 +937,7 @@ class TestDeleteSeries:
         assert "«Стендап» — каждый понедельник" in result["reply"]
 
     async def test_confirmed_selection_reports_series_not_occurrences(self):
-        """После «да» серии — по одной строке, а не каждым Вхождением."""
+        """After \"yes\", Series get one line each, not one per Occurrence."""
         other_series = SeriesRef(series_id=8, freq="daily", interval=2)
         found = [
             FOUND_SERIES[0],
@@ -956,7 +960,7 @@ class TestDeleteSeries:
         assert "05.10.2026" not in result["reply"] and "06.10.2026" not in result["reply"]
 
     async def test_confirmed_mixed_selection_counts_series_and_events(self):
-        """Серия и обычное Событие в одной выборке: обе строки, счёт по типам."""
+        """A Series and an ordinary Event in one Selection: both lines, counted by type."""
         other_series = SeriesRef(series_id=8, freq="weekly", interval=1)
         found = [
             FOUND_SERIES[0],
@@ -980,7 +984,7 @@ class TestDeleteSeries:
         assert "05.10.2026" not in result["reply"]
 
     async def test_update_candidates_collapse_series(self):
-        """Список Кандидатов в Правке: серия — одной строкой, а не всеми Вхождениями."""
+        """Candidate list in an Edit: a Series is one line, not all its Occurrences."""
         llm = FakeLlm(fields=UPDATE_FIELDS)
         tools = FakeTools(found=FOUND_SERIES)
         graph = _graph(_route(NODE_UPDATE_EVENT), llm=llm, tools=tools)

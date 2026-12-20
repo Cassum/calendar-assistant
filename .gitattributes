@@ -1,5 +1,3 @@
-# core.autocrlf=true на Windows оставляет CRLF в рабочем дереве — Docker build
-# видит именно рабочее дерево, поэтому критичные файлы держим в LF.
 * text=auto
 Dockerfile text eol=lf
 .dockerignore text eol=lf

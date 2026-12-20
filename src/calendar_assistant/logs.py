@@ -7,16 +7,15 @@ from pathlib import Path
 import structlog
 
 _HANDLER_NAME = "calendar-assistant-json"
-# в файл — только инфо и выше, даже если в конфиге стоит DEBUG
 _FILE_LEVEL = logging.INFO
 
 
 class _DemoteSchedulerChatter(logging.Filter):
-    """Инфо-болтовня планировщика («Job … executed successfully») → дебаг.
+    """Scheduler info chatter («Job … executed successfully») → debug.
 
-    Фильтр живёт на логгере-эмиттере APScheduler: фильтры родителя при
-    propagate не действуют (запись уходит в хэндлеры как создана), а менять
-    уровень в месте вызова мы не можем — он зашит в коде APScheduler.
+    The filter lives on the APScheduler emitter logger: parent filters do not
+    apply on propagate (the record reaches the handlers as created), and we
+    cannot change the level at the call site — it is hardcoded in APScheduler.
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
@@ -27,7 +26,7 @@ class _DemoteSchedulerChatter(logging.Filter):
 
 
 def _quiet_scheduler() -> None:
-    """Глушим инфо-шум APScheduler: тик раз в полминуты, а не событие бота."""
+    """Silence APScheduler info noise: a tick twice a minute, not a bot event."""
     names = {n for n in logging.root.manager.loggerDict if n.startswith("apscheduler.executors.")}
     names.add("apscheduler.executors.default")
     for name in names:
@@ -37,12 +36,13 @@ def _quiet_scheduler() -> None:
 
 
 def setup_logging(level: str = "INFO", log_file: str | Path | None = None) -> None:
-    """JSON-логи в stdout и (опционально) в файл — одна и та же строка в обоих местах.
+    """JSON logs to stdout and (optionally) to a file — the same line in both places.
 
-    structlog шлёт event_dict через stdlib-рейку, каждый handler рендерит его своим
-    ProcessorFormatter: файл пишется с utf-8, чтобы кириллица не падала на Windows.
-    Уровни хэндлеров явные: stdout — по конфигу (при log_level: DEBUG дебаг виден),
-    файл — всегда от инфо и выше.
+    structlog sends event_dict through the stdlib rail; each handler renders it
+    with its own ProcessorFormatter: the file is written as utf-8 so Cyrillic
+    does not crash on Windows.
+    Handler levels are explicit: stdout — per config (with log_level: DEBUG
+    debug is visible), file — always info and above.
     """
     level_num = getattr(logging, level.upper(), logging.INFO)
     formatter = structlog.stdlib.ProcessorFormatter(
@@ -54,7 +54,6 @@ def setup_logging(level: str = "INFO", log_file: str | Path | None = None) -> No
 
     root = logging.getLogger()
     root.setLevel(level_num)
-    # повторный вызов (тесты) не должен плодить дубли handler'ов
     for h in [h for h in root.handlers if h.get_name() == _HANDLER_NAME]:
         root.removeHandler(h)
         h.close()

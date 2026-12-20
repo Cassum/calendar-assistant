@@ -11,7 +11,7 @@ from calendar_assistant.config import ConfigError, LLMConfig, load_config
 
 @pytest.fixture
 def clean_env(monkeypatch):
-    """Изолируем от реального .env: load_dotenv — no-op, ключи заданы явно."""
+    """Isolate from the real .env: load_dotenv is a no-op, keys are set explicitly."""
     monkeypatch.setattr(config_mod, "load_dotenv", lambda *a, **k: None)
     monkeypatch.setenv("BOT_TOKEN", "test-token")
     monkeypatch.delenv("LLM_API_KEY", raising=False)
@@ -59,11 +59,10 @@ class TestYandexProvider:
             folder_id="b1g-fold",
         )
         assert cfg.base_url == "https://ai.api.cloud.yandex.net/v1"
-        # model в конфиге — название; полный URI собирается из folder_id
         assert cfg.model == "gpt://b1g-fold/yandexgpt-5-lite/latest"
 
     def test_yandex_full_uri_taken_as_is(self):
-        """Полный URI в model принимается без folder_id и не пересобирается."""
+        """A full URI in model is accepted without folder_id and is not rebuilt."""
         cfg = LLMConfig(
             provider="yandex",
             model="gpt://b1g-fold/yandexgpt/latest",
@@ -95,7 +94,7 @@ class TestYandexProvider:
         assert cfg.llm.base_url == "https://ai.api.cloud.yandex.net/v1"
 
     def test_load_config_yandex_env_folder_injected(self, clean_env, monkeypatch, tmp_path):
-        """folder_id в yaml не обязателен: подставляется из env YANDEX_FOLDER_ID."""
+        """folder_id in yaml is not required: it is injected from the YANDEX_FOLDER_ID env var."""
         monkeypatch.setenv("LLM_API_KEY", "AQV-secret")
         monkeypatch.setenv("YANDEX_FOLDER_ID", "b1g-env")
         p = _write_yaml(tmp_path, '  provider: "yandex"\n  model: "yandexgpt-5-lite"\n')

@@ -7,7 +7,6 @@ from datetime import UTC, date, datetime, time, timedelta
 from dateparser.search import search_dates
 from tzlocal import get_localzone
 
-# «за N единиц» / «полчаса» — это сдвиги напоминаний, а не дата события
 _OFFSET_TEXT_RE = re.compile(
     r"^(?:за\s+)?(?:"
     r"\d+\s*(?:минут\w*|мин\b|час\w*|секунд\w*|сек\b|дн\w*|недел\w*|мес\w*)"
@@ -15,19 +14,10 @@ _OFFSET_TEXT_RE = re.compile(
     r")$",
     re.IGNORECASE,
 )
-# время в любом месте реплики — к абсолютной дате
 _CLOCK_ANY_RE = re.compile(r"\b(\d{1,2}):(\d{2})\b")
 
-# «в 14 часов» — время, а не длительность: dateparser иначе даёт «база +14ч».
-# «раз в N …» — частота серии, а не час: без (?<!раз\s) фраза «раз в 2 часа»
-# переписывается в «раз в 02:00» и ломает разбор
 _CLOCK_RE = re.compile(r"(?<!раз\s)\bв\s+(\d{1,2})\s*час(?:ов|а)?\b", re.IGNORECASE)
-# «в 10 утра» / «в 9 вечера» — час в HH:00, вечер/ночь со сдвигом на 12
 _MERIDIAN_RE = re.compile(r"(?<!раз\s)\bв\s+(\d{1,2})\s*(утра|дня|вечера|ночи)\b", re.IGNORECASE)
-# «в 11» — час без минут и без «часов»: в «ежедневно в 11» это единственный
-# признак времени, а dateparser такие фразы не разбирает. «в 22.10» — дата,
-# а не 22:00; «в 3 с половиной» — точное время, его разбирает LLM;
-# «в 2 недели» («раз в 2 недели») — частота серии, а не 02:00
 _BARE_HOUR_RE = re.compile(
     r"(?<!раз\s)\bв\s+(\d{1,2})\b"
     r"(?!\s*[:.]\d)"
@@ -37,19 +27,12 @@ _BARE_HOUR_RE = re.compile(
     re.IGNORECASE,
 )
 
-# «каждый день» / «ежедневно» / «каждое утро» — ритм, а не дата: dateparser
-# такую фразу не понимает вовсе (и время рядом теряет), поэтому якорь
-# собираем сами
 _DAILY_RE = re.compile(
     r"\bежедневно\b|\bкаждый\s+(?:рабочий\s+|будний\s+)?день\b"
     r"|\bкаждое\s+утро(?:м)?\b|\bкаждый\s+вечер(?:ом)?\b",
     re.IGNORECASE,
 )
 
-# дни недели во множественном падеже («по понедельникам») — dateparser понимает
-# только единственное число («каждый понедельник»), а якорь Серии берётся из даты:
-# без разбора множественного числа Серия «по понедельникам» нарезалась бы по дню
-# разбора реплики, а не по понедельникам
 _WEEKDAY_PLURAL_RE = re.compile(
     r"\bпо\s+("
     r"понедельникам|вторникам|средам|четвергам|пятницам|субботам|воскресеньям"
@@ -76,34 +59,22 @@ _WEEKDAY_INDEX = {
     "воскресенья": 6,
 }
 
-# «01.10.2026» — формат, которым бот сам печатает события (strftime %d.%m.%Y):
-# dateparser в strategy=split видит только год и подставляет дату RELATIVE_BASE
 _ABS_DATE_RE = re.compile(r"(?<!\d)(\d{1,2})\.(\d{1,2})\.(\d{4})(?!\d)")
-# «1-го числа», «1 числа» — день месяца в будущем
 _DAY_OF_MONTH_RE = re.compile(r"(?<!\d)(\d{1,2})\s*-?\s*го\s+числа\b", re.IGNORECASE)
 
-# «через N …» — длительность: время СОБЫТИЯ относительно «сейчас»
 _DURATION_RE = re.compile(r"^через\s+\d", re.IGNORECASE)
-# «через 30 минут» / «через 2 часа» / «через полчаса» — та же длительность, но
-# в записи реплики: это ВРЕМЯ СОБЫТИЯ, а не сдвиг Напоминания
 _THROUGH_RE = re.compile(
     r"через\s+(?:(\d+)\s*)?(минут\w*|час\w*|дн\w*|недел\w*|полчаса|сутки|месяц\w*|год\w*)",
     re.IGNORECASE,
 )
-# явная просьба о напоминании — такой сдвиг сдвигом и остаётся
 _REMINDER_HINT_RE = re.compile(
     r"напомни\s+за|напомнить\s+за|за\s+\d+\s*(?:минут\w*|час\w*|дн\w*|недел\w*)\s+до",
     re.IGNORECASE,
 )
-# сдвиг Напоминания словами реплики: «напомни за 30 минут», «за час до», «за полчаса»
 _OFFSET_PHRASE_RE = re.compile(
     r"за\s+(?:(\d+)\s*)?(минут\w*|час\w*|дн\w*|недел\w*|полчаса|сутки)",
     re.IGNORECASE,
 )
-# в разобранной фразе есть настоящая дата — слово дня, месяца, «через» или
-# отсчёт («2 дня», «3 недели»): без маркера dateparser находит обрывки вроде
-# «10 в 15:00» из «22.10 в 15:00» (день «22.» он проглатывает, остаётся
-# «10 в 15:00» — это уже не дата)
 _DATE_MARKER_RE = re.compile(
     r"сегодня|вчера|завтра|послезавтра|через|"
     r"понедельник|вторник|сред[аеу]|четверг|пятниц|суббот|воскресень|"
@@ -112,8 +83,6 @@ _DATE_MARKER_RE = re.compile(
     re.IGNORECASE,
 )
 
-# что разобрал код: duration/rhythm/absolute/relative — верим целиком,
-# time/none — день неизвестен, его уточняет LLM
 KIND_DURATION = "duration"
 KIND_RHYTHM = "rhythm"
 KIND_ABSOLUTE = "absolute"
@@ -125,12 +94,13 @@ TRUSTED_KINDS = frozenset({KIND_DURATION, KIND_RHYTHM, KIND_ABSOLUTE, KIND_RELAT
 
 @dataclass(frozen=True)
 class ParsedDateTime:
-    """Разбор реплики на дату/время события.
+    """Parsing a reply into the event's date/time.
 
-    dt — момент события (aware UTC) либо None, если даты в реплике нет.
-    has_date — назван ли конкретный день: «на 14:30» — только время, «на пятницу
-    в 14:30» — день назван. Правка Серии без названного дня сохраняет её ритм.
-    phrase — подстрока реплики, из которой взят момент (для разбора и логов).
+    dt — the event moment (aware UTC), or None if the reply has no date.
+    has_date — whether a specific day was named: «на 14:30» is time only,
+    «на пятницу в 14:30» names the day. Editing a Series without a named day
+    keeps its rhythm.
+    phrase — the substring of the reply the moment was taken from (for parsing and logs).
     """
 
     dt: datetime | None
@@ -140,12 +110,12 @@ class ParsedDateTime:
 
 @dataclass(frozen=True)
 class DateParts:
-    """Дата и время по отдельности — из чего собирается момент события.
+    """Date and time separately — the pieces the event moment is assembled from.
 
-    day — названный день, clock — названное время суток; has_date/has_time —
-    названы ли они по реплике (время может быть выведено, а не сказано).
-    kind — что разобрал код: duration | rhythm | absolute | relative | time | none.
-    Разбор kind'а из TRUSTED_KINDS верен целиком, time/none — день неизвестен.
+    day — the named day, clock — the named time of day; has_date/has_time —
+    whether they were named in the reply (time may be inferred rather than said).
+    kind — what the code parsed: duration | rhythm | absolute | relative | time | none.
+    A parse of a kind in TRUSTED_KINDS is wholly correct; time/none — the day is unknown.
     """
 
     day: date | None = None
@@ -165,9 +135,9 @@ def _plural(n: int, one: str, few: str, many: str) -> str:
 
 
 def duration_minutes(text: str) -> int | None:
-    """«через 30 минут» → 30: это ВРЕМЯ СОБЫТИЯ, а не сдвиг Напоминания.
+    """«через 30 минут» → 30: this is the EVENT TIME, not a Reminder offset.
 
-    Словами тоже: «через полчаса» → 30, «через час» → 60, «через сутки» → 1440.
+    In words too: «через полчаса» → 30, «через час» → 60, «через сутки» → 1440.
     """
     m = _THROUGH_RE.search(text)
     if m is None:
@@ -194,10 +164,10 @@ def duration_minutes(text: str) -> int | None:
 
 
 def explicit_offset_minutes(text: str) -> int | None:
-    """Сдвиг Напоминания из реплики, разобранный кодом.
+    """Reminder offset parsed from the reply by code.
 
     «напомни за 30 минут» → 30, «за час до» → 60, «за полчаса» → 30.
-    Число прописью («за два часа») не разбираем — это умеет LLM.
+    A number spelled out in words («за два часа») is not parsed — the LLM can do that.
     """
     for m in _OFFSET_PHRASE_RE.finditer(text):
         count = int(m.group(1)) if m.group(1) else 1
@@ -218,11 +188,11 @@ def explicit_offset_minutes(text: str) -> int | None:
 
 
 def sanitize_offset(message: str, offset: int | None) -> int | None:
-    """Сдвиг Напоминания из разбора LLM — с очисткой от подмены.
+    """Reminder offset from the LLM parse — sanitized against substitution.
 
-    «через 30 минут» — время события; сдвига в реплике нет, значит и напоминание
-    не должно отстоять от события (спутать «через» и «за» не даём). Явное
-    «напомни за N» — сдвиг, его не трогаем.
+    «через 30 минут» is the event time; there is no offset in the reply, so the
+    reminder must not be spaced away from the event (we don't let «через» and
+    «за» be confused). An explicit «напомни за N» is an offset and is left untouched.
     """
     if offset is None or offset <= 0:
         return offset
@@ -259,7 +229,7 @@ def _to_utc(naive: datetime) -> datetime:
 
 
 def _day_of_month_anchor(text: str, base: datetime) -> tuple[datetime, str] | None:
-    """«1-го числа в 12:00» — ближайший будущий 1-й день месяца."""
+    """«1-го числа в 12:00» — the nearest future 1st of the month."""
     m = _DAY_OF_MONTH_RE.search(text)
     if m is None:
         return None
@@ -290,7 +260,7 @@ def _day_of_month_anchor(text: str, base: datetime) -> tuple[datetime, str] | No
 
 
 def _absolute_datetime(text: str) -> tuple[datetime, str] | None:
-    """«01.10.2026 [в] 14:00» — дата в формате бота, без трактовки dateparser."""
+    """«01.10.2026 [в] 14:00» — a date in the bot's format, without dateparser interpretation."""
     m = _ABS_DATE_RE.search(text)
     if m is None:
         return None
@@ -299,13 +269,13 @@ def _absolute_datetime(text: str) -> tuple[datetime, str] | None:
     hour, minute = (int(clock.group(1)), int(clock.group(2))) if clock else (0, 0)
     try:
         naive = datetime(year, month, day, hour, minute)
-    except ValueError:  # 31.02.2026 — уходим в общий разбор
+    except ValueError:
         return None
     return naive.replace(tzinfo=get_localzone()).astimezone(UTC), m.group(0)
 
 
 def _clock_in(text: str) -> tuple[int, int] | None:
-    """Часы и минуты из реплики — как «13:00»."""
+    """Hours and minutes from the reply — like «13:00»."""
     m = _CLOCK_ANY_RE.search(text)
     if m is not None:
         return int(m.group(1)), int(m.group(2))
@@ -316,7 +286,7 @@ def _clock_in(text: str) -> tuple[int, int] | None:
 
 
 def _weekday_anchor(base: datetime, weekday: int, hour: int, minute: int) -> datetime:
-    """Ближайший момент в этом дне недели: сегодня, если время не прошло, иначе через неделю."""
+    """The nearest moment on this weekday: today if the time hasn't passed, otherwise in a week."""
     days_ahead = (weekday - base.weekday()) % 7
     candidate = base.replace(hour=hour, minute=minute, second=0, microsecond=0)
     candidate += timedelta(days=days_ahead)
@@ -326,7 +296,7 @@ def _weekday_anchor(base: datetime, weekday: int, hour: int, minute: int) -> dat
 
 
 def _plural_weekday_anchor(text: str, base: datetime) -> tuple[datetime, str] | None:
-    """«по понедельникам в 13:00» — ближайший понедельник в 13:00, а не «сегодня»."""
+    """«по понедельникам в 13:00» — the nearest Monday at 13:00, not «сегодня»."""
     m = _WEEKDAY_PLURAL_RE.search(text)
     if m is None:
         return None
@@ -338,7 +308,7 @@ def _plural_weekday_anchor(text: str, base: datetime) -> tuple[datetime, str] | 
 
 
 def _classify_phrase(phrase: str) -> str:
-    """Что разобрала найденная фраза: длительность, дату или только время."""
+    """What the found phrase parsed as: a duration, a date, or time only."""
     text = phrase.strip()
     if _DURATION_RE.match(text):
         return KIND_DURATION
@@ -348,10 +318,10 @@ def _classify_phrase(phrase: str) -> str:
 
 
 def parse_date_parts(text: str, now: datetime | None = None) -> DateParts:
-    """Разбор даты/времени кодом — с указанием, чему можно верить.
+    """Parse date/time with code — indicating what can be trusted.
 
-    Отдаёт части (день, время) и kind разбора: duration/rhythm/absolute/relative
-    разобраны верно целиком, time/none — день неизвестен, его уточнит LLM.
+    Returns the parts (day, time) and the parse kind: duration/rhythm/absolute/relative
+    are wholly correct, time/none — the day is unknown and the LLM will refine it.
     """
     normalized = _normalize_times(text)
     base = _local_naive_base(now)
@@ -439,7 +409,6 @@ def parse_date_parts(text: str, now: datetime | None = None) -> DateParts:
     if chosen is None:
         clock = _clock_in(normalized)
         if clock is not None:
-            # «таблетки в 11» — день не назван, время есть
             return DateParts(
                 clock=time(clock[0], clock[1]),
                 has_time=True,
@@ -451,9 +420,6 @@ def parse_date_parts(text: str, now: datetime | None = None) -> DateParts:
     clock = _clock_in(mtext)
     local = mdt.replace(tzinfo=get_localzone()) if mdt.tzinfo is None else mdt
     if kind == KIND_TIME:
-        # день не разобрался (или фраза — обрывок вроде «10 в 15:00»):
-        # время знаем, день — нет. Времени нет — не выдаём за время
-        # текущий момент: время уточнит LLM
         return DateParts(
             clock=time(clock[0], clock[1]) if clock else None,
             has_time=clock is not None,
@@ -471,10 +437,10 @@ def parse_date_parts(text: str, now: datetime | None = None) -> DateParts:
 
 
 def compose(parts: DateParts, now: datetime | None = None) -> ParsedDateTime:
-    """Момент события из разобранных частей: день+время, только день, только время.
+    """Event moment from parsed parts: day+time, day only, time only.
 
-    Только время — ближайший будущий момент с этим временем суток: сегодня,
-    если время не прошло, иначе завтра.
+    Time only — the nearest future moment with that time of day: today
+    if the time hasn't passed, otherwise tomorrow.
     """
     current = now if now is not None else datetime.now(UTC)
     local_tz = get_localzone()
@@ -497,20 +463,20 @@ def compose(parts: DateParts, now: datetime | None = None) -> ParsedDateTime:
 
 
 def parse_event_datetime(text: str, now: datetime | None = None) -> ParsedDateTime:
-    """Дата/время СОБЫТИЯ из реплики — детерминированный слой, не LLM.
+    """The EVENT's date/time from the reply — a deterministic layer, not the LLM.
 
     dateparser (ru) + RELATIVE_BASE=now: «завтра», «через 2 дня», «в пятницу».
-    Абсолютная дата «01.10.2026» разбирается кодом — dateparser теряет день.
-    Ритмы без даты («каждый день», «по понедельникам») разбираются кодом тоже:
-    dateparser их не понимает, а якорь Серии берётся именно из даты.
+    The absolute date «01.10.2026» is parsed by code — dateparser loses the day.
+    Dateless rhythms («каждый день», «по понедельникам») are parsed by code too:
+    dateparser doesn't understand them, and the Series anchor is taken from the date.
     """
     return compose(parse_date_parts(text, now), now)
 
 
 def extract_event_datetime(text: str, now: datetime | None = None) -> datetime | None:
-    """Дата/время СОБЫТИЯ из реплики — детерминированный слой, не LLM.
+    """The EVENT's date/time from the reply — a deterministic layer, not the LLM.
 
-    Возвращает aware UTC или None, если даты события нет (одни сдвиги не в счёт).
-    Нужен ли факт «день назван» — бери parse_event_datetime.
+    Returns aware UTC or None if there is no event date (offsets alone don't count).
+    If you need the fact of whether "a day was named", use parse_event_datetime.
     """
     return parse_event_datetime(text, now).dt

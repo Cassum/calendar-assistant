@@ -26,7 +26,7 @@ DAY2 = datetime(2026, 10, 6, 12, 0, tzinfo=UTC)
 
 class TestClampOffset:
     def test_negative_offset_dropped(self):
-        """«через 10 минут» → сдвиг -10: без сдвига, fire = начало события."""
+        """\"in 10 minutes\" → offset -10: no offset, fire = event start."""
         assert _clamp_offset(-10, STARTS_IN_2H, NOW) is None
 
     def test_zero_offset_dropped(self):
@@ -36,15 +36,15 @@ class TestClampOffset:
         assert _clamp_offset(None, STARTS_IN_2H, NOW) is None
 
     def test_offset_with_fire_in_past_kept_while_event_not_started(self):
-        """«напомни за 10 минут» и событие через 10 минут: сдвиг остаётся.
+        """\"remind me 10 minutes before\" and an event in 10 minutes: the offset is kept.
 
-        Напоминание сработает сразу — но сдвиг из реплики не теряем.
+        The Reminder will fire immediately, but we do not lose the offset from the message.
         """
         starts = NOW + timedelta(minutes=10)
         assert _clamp_offset(10, starts, NOW) == 10
 
     def test_offset_dropped_when_event_already_started(self):
-        """Событие уже началось — сдвиг в прошлом, отпускаем."""
+        """The Event has already started — the offset is in the past, so we drop it."""
         assert _clamp_offset(30, NOW - timedelta(minutes=1), NOW) is None
 
     def test_valid_offset_kept(self):
@@ -84,7 +84,7 @@ class TestCreateEventWithReminderClamp:
         await engine.dispose()
 
     async def test_fire_in_past_offset_kept_while_event_not_started(self, tmp_path):
-        """Явный сдвиг не теряем, пока Событие не началось."""
+        """An explicit offset is not lost while the Event has not started yet."""
         engine, factory = await _db(tmp_path)
         tools = SqliteCalendarTools(factory, default_offset_minutes=0)
         made = await tools.create_event_with_reminder(
@@ -140,7 +140,7 @@ class TestMentions:
     def test_empty_reference_matches_anything(self):
         assert mentions("Встреча", None)
         assert mentions("Встреча", "")
-        assert mentions("Встреча", "с")  # только служебные слова — не фильтр
+        assert mentions("Встреча", "с")
 
 
 async def _seed_event(
@@ -186,7 +186,8 @@ class TestFindEvents:
         await engine.dispose()
 
     async def test_reference_resolves_ambiguous_by_name(self, tmp_path):
-        """«встречу с Андреем» среди одноимённых: различает стем «андре», не «встреч»."""
+        """\"a meeting with Andrey\" among same-named events: distinguishes by the name stem,
+        not the \"meeting\" stem."""
         engine, factory = await _db(tmp_path)
         await _seed_event(factory, title="Встреча с Андреем", starts_at=DAY1)
         await _seed_event(factory, title="Встреча с Иваном", starts_at=DAY2)
@@ -217,7 +218,7 @@ class TestFindEvents:
         await engine.dispose()
 
     async def test_past_events_excluded_without_day(self, tmp_path):
-        """Без дня — только предстоящие: прошлое не показывается."""
+        """Without a day — upcoming events only: the past is not shown."""
         engine, factory = await _db(tmp_path)
         await _seed_event(factory, title="Прошлая", starts_at=NOW - timedelta(days=2))
         await _seed_event(factory, title="Предстоящая", starts_at=DAY1)
@@ -227,7 +228,8 @@ class TestFindEvents:
         await engine.dispose()
 
     async def test_past_day_still_matched_when_day_given(self, tmp_path):
-        """Явный день в прошлом берётся как есть — фильтр «только предстоящие» не мешает."""
+        """An explicit day in the past is taken as is — the "upcoming only" filter does not
+        interfere."""
         engine, factory = await _db(tmp_path)
         past_day = NOW - timedelta(days=2)
         await _seed_event(factory, title="Вчерашняя", starts_at=past_day)
@@ -238,7 +240,7 @@ class TestFindEvents:
         await engine.dispose()
 
     async def test_today_filter_hides_already_started_events(self, tmp_path):
-        """«Что у меня сегодня?» — только то, что ещё не началось."""
+        """The \"what do I have today?\" query — only what has not started yet."""
         engine, factory = await _db(tmp_path)
         today = NOW
         await _seed_event(factory, title="Уже прошло", starts_at=today - timedelta(hours=2))
@@ -249,7 +251,7 @@ class TestFindEvents:
         await engine.dispose()
 
     async def test_other_day_keeps_started_events(self, tmp_path):
-        """Чужой день — фильтр «не началось» не применяется."""
+        """Another day — the "not started" filter is not applied."""
         engine, factory = await _db(tmp_path)
         await _seed_event(factory, title="Утренняя", starts_at=DAY1 - timedelta(hours=6))
         await _seed_event(factory, title="Вечерняя", starts_at=DAY1 + timedelta(hours=6))
@@ -327,7 +329,7 @@ class TestUpdateEvent:
         await engine.dispose()
 
     async def test_offset_kept_when_event_not_started_yet(self, tmp_path):
-        """Перенос в ближайшее будущее: явный сдвиг 10 минут остаётся."""
+        """A move into the near future: the explicit 10-minute offset remains."""
         engine, factory = await _db(tmp_path)
         event_id = await _seed_event(factory, title="Встреча", starts_at=DAY1, offset=10)
         tools = SqliteCalendarTools(factory, default_offset_minutes=0)
@@ -452,7 +454,7 @@ async def _series_fires(factory: SessionFactory, series_id: int) -> list:
 
 class TestSeriesHorizon:
     async def test_read_materializes_series_up_to_horizon(self, tmp_path):
-        """Обращение дозакладывает Вхождения до горизонта, время суток держится."""
+        """A Read backfills Occurrences up to the horizon; the time of day is preserved."""
         engine, factory = await _db(tmp_path)
         await _seed_series(factory, anchor=DAY1)
         tools = SqliteCalendarTools(factory, default_offset_minutes=0)
@@ -493,7 +495,7 @@ class TestSeriesHorizon:
         await engine.dispose()
 
     async def test_past_anchor_backfills_only_from_today(self, tmp_path):
-        """Старый якорь не порождает лавину прошлых Вхождений и просроченных Напоминаний."""
+        """An old anchor does not spawn an avalanche of past Occurrences and overdue Reminders."""
         engine, factory = await _db(tmp_path)
         old_anchor = NOW - timedelta(days=40)
         series_id = await _seed_series(factory, anchor=old_anchor, first=False)
@@ -823,7 +825,7 @@ class TestCancelSeries:
         await engine.dispose()
 
     async def test_cancelled_series_is_not_materialized_again(self, tmp_path):
-        """Погашенная Серия не воскресает при следующем обращении к БД."""
+        """A deactivated Series does not come back to life on the next DB access."""
         engine, factory = await _db(tmp_path)
         tools = SqliteCalendarTools(factory, default_offset_minutes=0)
         series_id = await _seed_series(factory, anchor=DAY1, freq="daily")

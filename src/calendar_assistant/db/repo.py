@@ -21,7 +21,8 @@ SessionFactory = async_sessionmaker[AsyncSession]
 
 
 class _Unset:
-    """Отличает «поле не трогаем» от явного None (снять override сдвига)."""
+    """Distinguishes "leave the field untouched" from an explicit None
+    (clear the offset override)."""
 
     def __repr__(self) -> str:
         return "UNSET"
@@ -31,10 +32,10 @@ UNSET = _Unset()
 
 
 def to_utc(dt: datetime) -> datetime:
-    """Нормализация на вход в БД: naive считаем UTC, aware — приводим к UTC.
+    """Normalization on DB input: naive values are treated as UTC, aware ones are converted to UTC.
 
-    SQLite кладёт aware-время со срезанным offset (без конвертации), поэтому
-    на входе обязан быть именно UTC — тогда хранимое naive читается как UTC.
+    SQLite stores aware time with the offset stripped (without conversion), so the
+    input must be exactly UTC — then the stored naive value is read back as UTC.
     """
     if dt.tzinfo is None:
         return dt.replace(tzinfo=UTC)
@@ -42,7 +43,7 @@ def to_utc(dt: datetime) -> datetime:
 
 
 def as_utc(dt: datetime) -> datetime:
-    """Нормализация на выходе из БД: naive надеваем UTC."""
+    """Normalization on DB output: attach UTC to naive values."""
     if dt.tzinfo is None:
         return dt.replace(tzinfo=UTC)
     return dt.astimezone(UTC)
@@ -115,7 +116,7 @@ async def add_reminder(
 
 
 async def due_reminders(factory: SessionFactory, now: datetime) -> list[DueReminder]:
-    """Все pending, у которых fire_at <= now — просроченные досылаются автоматически."""
+    """All pending reminders with fire_at <= now — overdue ones are delivered automatically."""
     stmt = (
         select(Reminder, Event)
         .join(Event, Reminder.event_id == Event.id)
@@ -156,7 +157,7 @@ async def mark_reminder_failed(factory: SessionFactory, reminder_id: int) -> Non
 
 
 async def bump_attempt(factory: SessionFactory, reminder_id: int) -> int:
-    """attempts += 1, возвращает новое значение (для решения pending → failed)."""
+    """attempts += 1, returns the new value (for deciding pending → failed)."""
     async with factory() as session:
         result = await session.execute(
             update(Reminder)
@@ -175,7 +176,7 @@ async def find_events(
     since: datetime | None = None,
     until: datetime | None = None,
 ) -> list[Event]:
-    """События владельца в порядке начала; окно — для Выборки по дню/периоду."""
+    """Owner's Events ordered by start; the window is for Selection by day/period."""
     stmt = select(Event).where(Event.owner_telegram_id == owner_telegram_id)
     if since is not None:
         stmt = stmt.where(Event.starts_at >= to_utc(since))
@@ -192,7 +193,7 @@ async def get_event(
     owner_telegram_id: int,
     event_id: int,
 ) -> Event | None:
-    """Одно событие владельца вместе с Напоминаниями; чужое не отдаётся."""
+    """A single Event of the owner together with its Reminders; someone else's is not returned."""
     stmt = (
         select(Event)
         .options(selectinload(Event.reminders))
@@ -211,10 +212,10 @@ async def update_event(
     starts_at: datetime | None = None,
     reminder_offset_minutes: int | None | _Unset = UNSET,
 ) -> bool:
-    """Правка полей События; владельцу не принадлежащее → False (ничего не тронуто).
+    """Edit fields of an Event; one not belonging to the owner → False (nothing touched).
 
-    reminder_offset_minutes=None снимает override (уходит дефолт конфига),
-    UNSET — поле не трогаем.
+    reminder_offset_minutes=None clears the override (falls back to the config default),
+    UNSET leaves the field untouched.
     """
     values: dict = {}
     if title is not None:
@@ -242,10 +243,10 @@ async def resync_reminders(
     starts_at: datetime,
     offset_minutes: int,
 ) -> list[int]:
-    """Напоминание пересчитывается вслед: pending-строки получают новый fire_at.
+    """The Reminder is recalculated accordingly: pending rows get a new fire_at.
 
-    Если pending не осталось (уже отослалось) — заводим новую строку.
-    Возвращает id всех pending-Напоминаний события.
+    If no pending row remains (it has already been sent) — a new row is created.
+    Returns the ids of all pending Reminders of the event.
     """
     fire_at = to_utc(starts_at - timedelta(minutes=offset_minutes))
     async with factory() as session:
@@ -277,7 +278,8 @@ async def delete_event(
     owner_telegram_id: int,
     event_id: int,
 ) -> bool:
-    """Отмена События со всеми Напоминаниями (каскад); чужое → False."""
+    """Cancellation of an Event together with all its Reminders (cascade);
+    someone else's → False."""
     async with factory() as session:
         event = await session.get(Event, event_id)
         if event is None or event.owner_telegram_id != owner_telegram_id:
@@ -293,7 +295,7 @@ async def list_series(
     owner_telegram_id: int,
     active_only: bool = True,
 ) -> list[Series]:
-    """Серии владельца; по умолчанию только активные — их и нарезаем."""
+    """Owner's Series; by default only active ones — those are the ones we materialize."""
     stmt = select(Series).where(Series.owner_telegram_id == owner_telegram_id)
     if active_only:
         stmt = stmt.where(Series.active.is_(True))
@@ -308,7 +310,7 @@ async def get_series(
     owner_telegram_id: int,
     series_id: int,
 ) -> Series | None:
-    """Одна Серия владельца; чужая не отдаётся."""
+    """A single Series of the owner; someone else's is not returned."""
     stmt = select(Series).where(
         Series.id == series_id, Series.owner_telegram_id == owner_telegram_id
     )
@@ -351,7 +353,7 @@ async def set_series_active(
     series_id: int,
     active: bool,
 ) -> bool:
-    """Погасить/воскресить Серию; чужая → False."""
+    """Deactivate/reactivate a Series; someone else's → False."""
     async with factory() as session:
         result = await session.execute(
             update(Series)
@@ -372,10 +374,10 @@ async def materialize_series(
     occurrences: list[tuple[datetime, datetime]],
     materialized_until: datetime,
 ) -> int:
-    """Дозакладка Вхождений Серии одним коммитом: События + Напоминания + горизонт.
+    """Bulk materialization of Series Occurrences in one commit: Events + Reminders + horizon.
 
-    occurrences — пары (начало, напоминание); пустой список двигает только
-    горизонт (догенерировать нечего).
+    occurrences are pairs (start, reminder); an empty list only advances the
+    horizon (there is nothing left to generate).
     """
     async with factory() as session:
         for starts_at, fire_at in occurrences:
@@ -403,10 +405,10 @@ async def delete_series_occurrences(
     series_id: int,
     since: datetime,
 ) -> int:
-    """Гашение Серии: удалить её предстоящие Вхождения (каскадом уходят Напоминания).
+    """Deactivation of a Series: delete its upcoming Occurrences (Reminders go via cascade).
 
-    Начавшиеся строго позже since Вхождения — ещё не начатое будущее; прошлое
-    остаётся историей. Возвращает число удалённых Вхождений.
+    Occurrences starting strictly after since are not-yet-started future ones; the past
+    remains history. Returns the number of deleted Occurrences.
     """
     async with factory() as session:
         stmt = select(Event).where(
@@ -433,10 +435,10 @@ async def replace_series_occurrences(
     materialized_until: datetime,
     occurrences: list[tuple[datetime, datetime]],
 ) -> bool:
-    """Правка Серии целиком: якорь/название/сдвиг переписаны, Вхождения заново.
+    """Edit a Series as a whole: anchor/title/offset rewritten, Occurrences recreated.
 
-    Прошлое — история, его не трогаем: удаляются только начавшиеся строго
-    позже since (каскадом уходят Напоминания). Чужая/нет Серия → False.
+    The past is history and is left untouched: only those starting strictly
+    after since are deleted (Reminders go via cascade). Someone else's / missing Series → False.
     """
     async with factory() as session:
         series = await session.get(Series, series_id)

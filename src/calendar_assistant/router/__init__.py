@@ -23,7 +23,7 @@ KNOWN_NODES = frozenset(
 
 @dataclass(frozen=True)
 class Route:
-    """Контракт Роутера (единственный шов принятия решений)."""
+    """Router contract (the single decision-making seam)."""
 
     node: str
     confidence: float | None
@@ -36,7 +36,7 @@ class Router(Protocol):
 
 
 def apply_policy(route: Route, threshold: float) -> Route:
-    """Политика приложения (порог в конфиге), единая для обоих роутеров: fail-open."""
+    """Application policy (threshold from config), shared by both routers: fail-open."""
     if route.node not in KNOWN_NODES:
         return Route(
             node=NODE_UNRECOGNIZED,
@@ -55,7 +55,7 @@ def apply_policy(route: Route, threshold: float) -> Route:
 
 
 def make_router(cfg, completer: JsonCompleter) -> Router:
-    """Зависимость от Config только ради выбора реализации; граф знает только протокол."""
+    """Depends on Config only to choose the implementation; the graph knows only the protocol."""
     if cfg.router.layer == "laya":
         from calendar_assistant.router.laya import LayaRouter
 

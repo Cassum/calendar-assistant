@@ -1,12 +1,12 @@
-"""Почистить лог-файл от шума планировщика: uv run python scripts/clean_log.py [файл].
+"""Clean the log file of scheduler noise: uv run python scripts/clean_log.py [file].
 
-APScheduler на каждый тик (раз в полминуты) пишет две записи INFO — «Running job …»
-и «Job … executed successfully». Их много, они ничего не значат; начиная с этой
-правки записи уходят в дебаг, а в файл пишется только инфо и выше.
+APScheduler writes two INFO records on every tick (every half minute) — "Running job …"
+and "Job … executed successfully". There are many of them and they mean nothing; starting
+with this change the records go to debug, and only info and above is written to the file.
 
-Скрипт чистит файл на месте (truncate + перезапись): логгер держит файл в режиме
-append, поэтому следующая запись допишется в конец, а не по старому смещению.
-Перед чисткой делается копия <файл>.bak.
+The script cleans the file in place (truncate + rewrite): the logger holds the file in
+append mode, so the next record will be appended at the end rather than at the old offset.
+A copy <file>.bak is made before cleaning.
 """
 
 from __future__ import annotations
@@ -16,13 +16,12 @@ import shutil
 import sys
 from pathlib import Path
 
-# записи планировщика: по одной на каждый тик, плюс разовые на старте/остановке
 _NOISE_PREFIXES = ("Running job \"", "Job \"")
 _NOISE_SUFFIX = "executed successfully"
 
 
 def _is_noise(line: str) -> bool:
-    """Шум планировщика ли это? По содержимому JSON-события, не по подстроке."""
+    """Is this scheduler noise? Checked by JSON event content, not by substring."""
     if not line.startswith("{"):
         return False
     try:
@@ -37,7 +36,7 @@ def _is_noise(line: str) -> bool:
 
 
 def clean(path: Path) -> tuple[int, int]:
-    """Чистит файл на месте; возвращает (оставлено, удалено)."""
+    """Clean the file in place; return (kept, removed)."""
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     kept = [line for line in lines if not _is_noise(line)]
     shutil.copy2(path, path.with_suffix(path.suffix + ".bak"))

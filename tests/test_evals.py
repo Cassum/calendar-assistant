@@ -51,12 +51,10 @@ class TestExpectedMoment:
         assert expected_moment(exp, NOW) == NOW + timedelta(minutes=30)
 
     def test_weekday_next_occurrence(self):
-        # 2026-10-09 — пятница (weekday=4); суббота (5) → 10.10
         exp = ExpectedEvent(weekday=5, time="11:00")
         assert expected_moment(exp, NOW) == datetime(2026, 10, 10, 11, 0, tzinfo=MSK)
 
     def test_weekday_on_day_gives_next_week(self):
-        # в саму пятницу dateparser отдаёт следующую (PREFER_DATES_FROM=future) — ожидание то же
         exp = ExpectedEvent(weekday=4, time="18:00")
         assert expected_moment(exp, NOW) == datetime(2026, 10, 16, 18, 0, tzinfo=MSK)
 
@@ -74,12 +72,10 @@ class TestSeedMoment:
         assert seed_moment(seed, NOW) == datetime(2026, 10, 10, 15, 0, tzinfo=MSK)
 
     def test_weekday_next_occurrence(self):
-        # 2026-10-09 — пятница (weekday=4); суббота (5) → 10.10
         seed = SeedEvent(title="X", weekday=5, time="11:00")
         assert seed_moment(seed, NOW) == datetime(2026, 10, 10, 11, 0, tzinfo=MSK)
 
     def test_weekday_on_day_gives_next_week(self):
-        # в саму пятницу dateparser отдаёт следующую — сид должен совпадать с парсером
         seed = SeedEvent(title="X", weekday=4, time="18:00")
         assert seed_moment(seed, NOW) == datetime(2026, 10, 16, 18, 0, tzinfo=MSK)
 
@@ -118,7 +114,6 @@ class TestEvaluateCase:
         assert ev.node_ok is True
 
     def test_time_only_expectation_checks_hour(self):
-        # назван только час, день не задан — сверяем время суток
         expected = ExpectedEvent(title="Коты", time="11:30", no_offset=True)
         case = _case(Expect(node="create_event", events=[expected]))
         ev = evaluate_case(
@@ -176,7 +171,7 @@ class TestEvaluateCase:
             case,
             node_actual="create_event",
             reply="Записал",
-            actual_events=[_actual()],  # дата верная, заголовок другой
+            actual_events=[_actual()],
             default_offset=0,
             now_local=NOW,
             duration_ms=1.0,
@@ -267,7 +262,7 @@ class TestEvaluateCase:
             duration_ms=1.0,
         )
         assert ev.node_ok is False
-        assert ev.reply_ok is False  # реплика — жёсткая проверка
+        assert ev.reply_ok is False
         assert not ev.ok
 
 

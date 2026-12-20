@@ -46,7 +46,8 @@ class TestSetupLogging:
 
 
 class TestSchedulerChatter:
-    """Шум планировщика («Job … executed successfully») — в дебаг, в вывод не идёт."""
+    """Scheduler chatter («Job … executed successfully») goes to debug and is not written
+    to output."""
 
     def test_scheduler_chatter_not_in_file(self, tmp_path):
         log_file = tmp_path / "bot.log"
@@ -64,7 +65,7 @@ class TestSchedulerChatter:
         assert "executed successfully" not in capsys.readouterr().out
 
     def test_debug_visible_in_stdout_but_not_in_file(self, tmp_path, capsys):
-        """При log_level: DEBUG дебаг виден в stdout, в файл не пишется."""
+        """With log_level: DEBUG, debug is visible in stdout but not written to the file."""
         log_file = tmp_path / "bot.log"
         setup_logging("DEBUG", log_file)
         get_logger("test.debug").debug("debug.event")
@@ -82,7 +83,8 @@ class TestSchedulerChatter:
 
 
 def test_alembic_does_not_reconfigure_root(tmp_path):
-    """Миграции не должны перебивать root-логгер: fileConfig там ставит хэндлер без уровня."""
+    """Migrations must not override the root logger: fileConfig installs a handler
+    without a level there."""
     from calendar_assistant import _upgrade_db
 
     setup_logging("INFO", tmp_path / "bot.log")

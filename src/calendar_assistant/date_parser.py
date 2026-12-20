@@ -1,12 +1,13 @@
-"""Разбор даты/времени реплики — отдельный шов со сменной реализацией.
+"""Parsing the reply's date/time — a separate seam with a swappable implementation.
 
-Слой кода (dates.py) разбирает то, что умеет: ритмы («каждый понедельник»),
-относительные даты («завтра», «в пятницу»), длительности («через 10 минут») и
-формат бота («01.10.2026»). Всё остальное («22.10», «5 ноября в 15:00») код
-не понимает — там нужен отдельный вызов LLM с единообразной структурой ответа.
+The code layer (dates.py) parses what it can: rhythms («каждый понедельник»),
+relative dates («завтра», «в пятницу»), durations («через 10 минут») and the
+bot's format («01.10.2026»). Everything else («22.10», «5 ноября в 15:00») the
+code does not understand — that needs a separate LLM call with a uniform
+response structure.
 
-Ответ LLM проверяем на опору: названная дата должна быть в самой реплике,
-иначе она выдумана и не используется.
+The LLM's answer is checked for grounding: a named date must be present in the
+reply itself, otherwise it is fabricated and not used.
 """
 
 from __future__ import annotations
@@ -29,9 +30,7 @@ from calendar_assistant.logs import get_logger
 
 log = get_logger(__name__)
 
-# разбор, сделанный LLM
 KIND_LLM = "llm"
-# код и LLM вместе: день от LLM, время — где названо
 KIND_MERGED = "merged"
 
 DATE_SCHEMA: dict = {
@@ -92,7 +91,7 @@ _CLOCK_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
 
 
 class DateParser(Protocol):
-    """Шов разбора даты/времени реплики: код, LLM или гибрид."""
+    """Seam for parsing the reply's date/time: code, LLM, or hybrid."""
 
     async def parse(self, message: str, now: datetime | None = None) -> ParsedDateTime: ...
 
@@ -126,10 +125,10 @@ def _parse_clock(value: object) -> time | None:
 
 
 def _grounded(phrase: str | None, message: str) -> bool:
-    """Опора на текст: названная дата есть в реплике, а не придумана LLM.
+    """Grounding in the text: the named date is in the reply, not invented by the LLM.
 
-    Совпадение по подстроке; если LLM переписала формат («22 октября» вместо
-    «22.10»), сверяем числа: все числа фразы должны встречаться в реплике.
+    Substring match; if the LLM rewrote the format («22 октября» instead of
+    «22.10»), compare numbers: every number in the phrase must occur in the reply.
     """
     if not phrase:
         return False
@@ -144,7 +143,7 @@ def _grounded(phrase: str | None, message: str) -> bool:
 
 
 def _parts_from_json(data: object, message: str) -> DateParts | None:
-    """Ответ LLM в части даты/времени; не из реплики — не верим."""
+    """LLM response as date/time parts; if not grounded in the reply — don't trust it."""
     if not isinstance(data, dict):
         return None
     day = _parse_day(data.get("date"))
@@ -169,7 +168,7 @@ def _parts_from_json(data: object, message: str) -> DateParts | None:
 
 
 def _merge(det: DateParts, llm: DateParts) -> DateParts:
-    """День берём у LLM там, где код его не разобрал; время — где оно названо."""
+    """Take the day from the LLM where the code didn't parse it; time — where it was named."""
     day = llm.day if llm.has_date and llm.day is not None else None
     clock = det.clock if det.has_time else llm.clock
     return DateParts(
@@ -183,14 +182,14 @@ def _merge(det: DateParts, llm: DateParts) -> DateParts:
 
 
 class CodeDateParser:
-    """Разбор даты кодом: dateparser + правила (dates.py), без LLM."""
+    """Date parsing with code: dateparser + rules (dates.py), no LLM."""
 
     async def parse(self, message: str, now: datetime | None = None) -> ParsedDateTime:
         return compose(parse_date_parts(message, now), now)
 
 
 class LlmDateParser:
-    """Разбор даты отдельным вызовом LLM: единая структура ответа + опора на текст."""
+    """Date parsing via a separate LLM call: uniform response structure + grounding in the text."""
 
     def __init__(self, completer: JsonCompleter):
         self._completer = completer
@@ -198,7 +197,7 @@ class LlmDateParser:
     async def parts(
         self, message: str, now: datetime | None = None
     ) -> DateParts | None:
-        """Части даты/времени из LLM; None — ответа нет или он не из реплики."""
+        """Date/time parts from the LLM; None — no response or it is not grounded in the reply."""
         current = now if now is not None else datetime.now(UTC)
         local = current.astimezone(get_localzone())
         user = (
@@ -233,12 +232,12 @@ class LlmDateParser:
 
 
 class HybridDateParser:
-    """Код разбирает то, что умеет; остаток (незнакомые форматы дат) — LLM.
+    """Code parses what it can; the remainder (unfamiliar date formats) — the LLM.
 
-    Кодовые разборы из TRUSTED_KINDS (ритмы, относительные даты, длительности,
-    формат бота) верны целиком — LLM их не переспрашивает. Когда код разобрал
-    только время или ничего, день и время уточняет LLM; если её ответ не
-    держится за текст реплики, остаётся то, что разобрал код.
+    Code parses from TRUSTED_KINDS (rhythms, relative dates, durations, the bot's
+    format) are wholly correct — the LLM is not re-asked about them. When the code
+    parsed only time or nothing, the LLM refines day and time; if its answer is
+    not grounded in the reply text, what the code parsed remains.
     """
 
     def __init__(self, code: CodeDateParser, llm: LlmDateParser):
@@ -256,7 +255,7 @@ class HybridDateParser:
 
 
 def make_date_parser(cfg, completer: JsonCompleter) -> DateParser:
-    """Выбор реализации разбора даты по конфигу (код / LLM / гибрид)."""
+    """Choose the date-parsing implementation by config (code / LLM / hybrid)."""
     layer = cfg.dates.layer
     if layer == "code":
         return CodeDateParser()

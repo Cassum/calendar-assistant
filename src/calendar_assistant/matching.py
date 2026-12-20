@@ -1,30 +1,30 @@
-"""Различимость Кандидатов по упоминанию пользователя (Шов: подбор события по reference).
+"""Distinguishability of Candidates by the user's mention (Seam: matching an event by reference).
 
-Стем «встреч» в названии «Встреча с Андреем» и «Встреча с Иваном» не различает —
-он общий для всех событий; различают «андре»/«иван». Кандидат однозначен, если
-в его названии есть хотя бы один различающий стем; иначе он остаётся спорным.
+The stem «встреч» in the titles «Встреча с Андреем» and «Встреча с Иваном» does not
+distinguish them — it is common to all events; «андре»/«иван» do. A Candidate is
+unambiguous if its title contains at least one discriminating stem; otherwise it
+remains disputed.
 """
 
 from __future__ import annotations
 
 import re
 
-# упоминание сверяем со стемами названия: «встречу»/«встреча» → «встреч»
 _TOKEN_RE = re.compile(r"[a-zа-яё0-9]+")
 _MIN_TOKEN_LEN = 3
 STEM_LEN = 4
 
 
 def stems(text: str) -> set[str]:
-    """Грубые стемы для сверки упоминания с названием: «встречу» → «встреч»."""
+    """Rough stems for matching a mention against a title: «встречу» → «встреч»."""
     tokens = _TOKEN_RE.findall(text.lower())
     return {t[:STEM_LEN] for t in tokens if len(t) >= _MIN_TOKEN_LEN}
 
 
 def mentions(title: str, reference: str | None) -> bool:
-    """Есть ли в названии хоть один стем из упоминания пользователя.
+    """Whether the title has at least one stem from the user's mention.
 
-    Нет упоминания (None/пусто/одни служебные слова) — подходит любое событие.
+    No mention (None/empty/only stop words) — any event matches.
     """
     if not reference:
         return True
@@ -35,11 +35,11 @@ def mentions(title: str, reference: str | None) -> bool:
 
 
 def filter_unique_matches(titles: list[str], reference: str | None) -> list[str]:
-    """Из спорных названий оставить однозначные по различающим стемам.
+    """Keep unambiguous titles from the disputed ones by discriminating stems.
 
-    Спорных < 2 или нет упоминания — вернуть как есть: уточнять нечего.
-    Стем, общий для всех спорных («встреч»), не различает; однозначен
-    кандидат с любым стемом, который не общий.
+    Fewer than 2 disputed or no mention — return as is: nothing to clarify.
+    A stem common to all disputed ones («встреч») does not discriminate; a
+    candidate is unambiguous if it has any non-common stem.
     """
     if len(titles) < 2 or not reference:
         return titles
