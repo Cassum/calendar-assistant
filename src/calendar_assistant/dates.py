@@ -410,6 +410,21 @@ def parse_date_parts(text: str, now: datetime | None = None) -> DateParts:
             kind=KIND_RHYTHM,
         )
 
+    through = _THROUGH_RE.search(normalized)
+    if through is not None:
+        minutes = duration_minutes(normalized)
+        if minutes is not None:
+            target = base + timedelta(minutes=minutes)
+            clock = _clock_in(normalized)
+            return DateParts(
+                day=target.date(),
+                clock=time(clock[0], clock[1]) if clock else target.time(),
+                has_date=True,
+                has_time=clock is not None,
+                phrase=through.group(0),
+                kind=KIND_DURATION,
+            )
+
     matches = search_dates(
         normalized,
         languages=["ru"],

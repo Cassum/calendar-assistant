@@ -1,5 +1,5 @@
 {"id": "create-abs-date-title", "message": "Встреча с Иваном 05.11.2026 в 14:00", "expect": {"node": "create_event", "events": [{"title": "Встреча с Иваном", "date": "2026-11-05", "time": "14:00", "no_offset": true}], "reply_contains": "Записал"}}
-{"id": "create-abs-date-reminder", "message": "Встреча с Петей 05.12.2026 в 16:30, напомни за 15 минут", "expect": {"node": "create_event", "events": [{"title": "Встреча с Петей", "date": "2026-12-05", "time": "16:30", "offset_minutes": 15}], "reply_contains": "Записал"}}
+{"id": "create-abs-date-reminder", "message": "Встреча с Петей 05.12.2030 в 16:30, напомни за 15 минут", "expect": {"node": "create_event", "events": [{"title": "Встреча с Петей", "date": "2030-12-05", "time": "16:30", "offset_minutes": 15}], "reply_contains": "Записал"}}
 {"id": "create-tomorrow-1500", "message": "Встреча с Иваном завтра в 15:00, напомни за полчаса", "expect": {"node": "create_event", "events": [{"title": "Встреча с Иваном", "day_offset": 1, "time": "15:00", "offset_minutes": 30}], "reply_contains": "Записал"}}
 {"id": "create-day-after-1000", "message": "Планёрка послезавтра в 10:00", "expect": {"node": "create_event", "events": [{"title": "Планёрка", "day_offset": 2, "time": "10:00", "no_offset": true}], "reply_contains": "Записал"}}
 {"id": "create-meridian-am", "message": "Завтра в 9 утра стоматолог", "expect": {"node": "create_event", "events": [{"title": "Стоматолог", "day_offset": 1, "time": "09:00"}], "reply_contains": "Записал"}}
@@ -44,6 +44,7 @@
 {"id": "create-meridian-pm", "message": "Завтра в 9 вечера кино", "expect": {"node": "create_event", "events": [{"title": "Кино", "day_offset": 1, "time": "21:00", "no_offset": true}], "reply_contains": "Записал"}}
 {"id": "create-rel-4h", "message": "Через 4 часа созвон", "expect": {"node": "create_event", "events": [{"rel_minutes": 240, "no_offset": true}], "reply_contains": "Записал"}}
 {"id": "create-rel-10min", "message": "Через 10 минут встреча", "expect": {"node": "create_event", "events": [{"rel_minutes": 10, "no_offset": true}], "reply_contains": "Записал"}}
+{"id": "create-rel-10min-trailing-slash", "message": "напомни про кофе через 10 минут\\", "expect": {"node": "create_event", "events": [{"title": "кофе", "rel_minutes": 10, "no_offset": true}], "reply_contains": "Записал"}}
 {"id": "create-rel-week", "message": "Через неделю встреча", "expect": {"node": "create_event", "events": [{"day_offset": 7, "no_offset": true}], "reply_contains": "Записал"}}
 {"id": "create-weekday-mon-time", "message": "В понедельник в 9:00 зарядка", "expect": {"node": "create_event", "events": [{"title": "Зарядка", "weekday": 0, "time": "09:00", "no_offset": true}], "reply_contains": "Записал"}}
 {"id": "create-weekday-sun", "message": "В воскресенье в 12:00 разбор багов", "expect": {"node": "create_event", "events": [{"title": "Разбор багов", "weekday": 6, "time": "12:00", "no_offset": true}], "reply_contains": "Записал"}}

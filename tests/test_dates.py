@@ -107,6 +107,18 @@ def test_duration_through_hours_untouched():
     assert got == _expect(datetime(2026, 10, 1, 10, 18))
 
 
+def test_duration_through_minutes():
+    got = extract_event_datetime("напомни про кофе через 10 минут", now=BASE)
+    assert got == _expect(datetime(2026, 9, 30, 12, 10))
+
+
+def test_duration_through_minutes_with_trailing_slash():
+    # регресс: «напомни про кофе через 10 минут\» — dateparser не видел фразу,
+    # и бот отвечал «Не хватает даты/времени»
+    got = extract_event_datetime("напомни про кофе через 10 минут\\", now=BASE)
+    assert got == _expect(datetime(2026, 9, 30, 12, 10))
+
+
 def test_absolute_date_with_time():
     # регресс: «01.10.2026 14:00» — dateparser терял день (давал сегодня)
     got = extract_event_datetime(
