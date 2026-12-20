@@ -15,7 +15,7 @@ from pathlib import Path
 from pydantic import BaseModel, model_validator
 from tzlocal import get_localzone
 
-from calendar_assistant import _upgrade_db
+from calendar_assistant import _upgrade_db, monitoring
 from calendar_assistant.calendar_tools import SqliteCalendarTools
 from calendar_assistant.config import Config, load_config
 from calendar_assistant.date_parser import make_date_parser
@@ -772,41 +772,51 @@ async def run_evals(
     """Run the case set through the real stack (LLM + Router + SQLite) and write the report.
 
     llm_client — a ready-made client instead of building from config (research, model comparison).
+    Traces go to Langfuse when its keys are configured.
     """
     cases = load_cases(cases_path)
     if limit is not None:
         cases = cases[:limit]
     cfg = load_config(config_path)
+    monitoring.setup_langfuse(cfg.langfuse)
     counting = CountingLLM(llm_client if llm_client is not None else LLMClient(cfg.llm))
     router = make_router(cfg, counting)
     date_parser = make_date_parser(cfg, counting)
     tz = get_localzone()
     evaluations: list[CaseEvaluation] = []
-    with tempfile.TemporaryDirectory(prefix="calendar-assistant-evals-") as td:
-        workdir = Path(td)
-        template_db = workdir / "template.db"
-        await asyncio.to_thread(_upgrade_db, _db_url(template_db))
-        for i, case in enumerate(cases, start=1):
-            evaluation = await _run_case(
-                case,
-                cfg=cfg,
-                router=router,
-                counting=counting,
-                date_parser=date_parser,
-                template_db=template_db,
-                workdir=workdir,
-                tz=tz,
-            )
-            evaluations.append(evaluation)
-            verdict = "ok" if evaluation.ok else "FAIL"
-            log.info(
-                "evals.case",
-                index=i,
-                total=len(cases),
-                case_id=case.id,
-                verdict=verdict,
-                duration_ms=round(evaluation.duration_ms),
-            )
+    try:
+        with tempfile.TemporaryDirectory(prefix="calendar-assistant-evals-") as td:
+            workdir = Path(td)
+            template_db = workdir / "template.db"
+            await asyncio.to_thread(_upgrade_db, _db_url(template_db))
+            for i, case in enumerate(cases, start=1):
+                with monitoring.span(
+                    "eval.case",
+                    input={"case_id": case.id, "messages": case.turns()},
+                ) as trace:
+                    evaluation = await _run_case(
+                        case,
+                        cfg=cfg,
+                        router=router,
+                        counting=counting,
+                        date_parser=date_parser,
+                        template_db=template_db,
+                        workdir=workdir,
+                        tz=tz,
+                    )
+                    trace.update(output=evaluation.reply)
+                evaluations.append(evaluation)
+                verdict = "ok" if evaluation.ok else "FAIL"
+                log.info(
+                    "evals.case",
+                    index=i,
+                    total=len(cases),
+                    case_id=case.id,
+                    verdict=verdict,
+                    duration_ms=round(evaluation.duration_ms),
+                )
+    finally:
+        monitoring.flush_langfuse()
     report = EvalReport(
         cases_path=str(cases_path),
         total=len(evaluations),
